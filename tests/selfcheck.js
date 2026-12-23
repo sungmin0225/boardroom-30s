@@ -210,4 +210,40 @@ check("retry button no longer pastes fix sentences, chips drive retry", () => {
   assert.ok(/예상 " \+ before \+ "% -> "/.test(app));
 });
 
+
+check("(h) compensation input keeps number roles and topic on track", () => {
+  const text = "제가 올해 매출로 5억입니다\n연봉 6천만원은 너무 적은 것 같습니다";
+  const r = engine.analyze(text, 1);
+  assert.strictEqual(r.type, "compensation");
+  assert.strictEqual(r.roles.revenue, 50000);
+  assert.strictEqual(r.roles.currentSalary, 6000);
+  assert.strictEqual(r.roles.desiredSalary, undefined);
+  const all = r.debate.map((t) => t.text).join(" ");
+  assert.ok(all.includes("매출 5억원"), all);
+  assert.ok(all.includes("연봉 6,000만원"), all);
+  assert.ok(all.includes("얼마를 원합니까"), all);
+  assert.ok(all.includes("형평성") && all.includes("이탈"), all);
+  ["요청이시네요", "회수 시점", "전사 적용", "보안", "야근", "일정도 없이"].forEach((w) =>
+    assert.ok(!all.includes(w), "off-topic template leaked: " + w));
+  assert.strictEqual(r.verdict, "반려");
+  assert.deepStrictEqual(r.chips.map((c) => c.label), ["희망 연봉 명시", "본인 기여율 명시", "이익 기여 명시"]);
+  const second = engine.analyze(text + "\n" + r.chips.map((c) => c.sentence).join("\n"), 2);
+  assert.ok(second.probability >= 70, String(second.probability));
+  assert.ok(second.probability - r.probability >= 25, r.probability + " -> " + second.probability);
+  assert.strictEqual(second.roles.desiredSalary, 7500);
+  assert.ok(second.debate[0].text.includes("희망 연봉 7,500만원"), second.debate[0].text);
+});
+
+check("(i) topic classification and role tagging across types", () => {
+  assert.deepStrictEqual(engine.PRESETS.map((p) => engine.classifyTopic(p.text)),
+    ["tool", "project", "automation"]);
+  assert.strictEqual(engine.classifyTopic("연봉 인상을 요청합니다"), "compensation");
+  assert.strictEqual(engine.classifyTopic("좋은 아이디어입니다"), "other");
+  const roles = engine.extractRoles(["현재 연봉 6천만원에서 희망 연봉 7,500만원으로 인상액 1,500만원을 요청합니다."]);
+  assert.strictEqual(roles.currentSalary, 6000);
+  assert.strictEqual(roles.desiredSalary, 7500);
+  assert.strictEqual(roles.raiseAmount, 1500);
+  engine.PRESETS.forEach((p) => assert.strictEqual(engine.analyze(p.text, 1).verdict, "반려", p.id));
+});
+
 console.log("selfcheck passed: " + passed + " checks");

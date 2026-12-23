@@ -68,19 +68,19 @@
     var topic = (lines[0] || "이 기획안").slice(0, 42);
     var has = function (k) { return found.some(function (s) { return s.key === k; }); };
     var debate = [];
-    debate.push({ who: "cfo", text: has("money")
+    debate.push({ who: "cfo", mood: has("money") ? "doubt" : "rebut", text: has("money")
       ? "숫자는 있네요. 그런데 그 돈이 언제 돌아옵니까? 회수 시점이 안 보이면 예산은 그냥 지출입니다."
       : "잠깐요. \"" + topic + "\" 좋다 칩시다. 총 얼마 듭니까? 숫자가 없으면 결재가 아니라 소원입니다." });
-    debate.push({ who: "lead", text: has("schedule")
+    debate.push({ who: "lead", mood: has("schedule") ? "doubt" : "rebut", text: has("schedule")
       ? "일정은 잡혀 있어요. 다만 그 기간에 누가 붙습니까? 담당이 비면 일정은 장식입니다."
       : "현장은 더 급해요. 언제 시작해서 언제 끝납니까? 기간이 없으면 팀원들 야근으로 메우게 됩니다." });
-    debate.push({ who: "cfo", text: has("roi")
+    debate.push({ who: "cfo", mood: has("roi") ? "doubt" : "rebut", text: has("roi")
       ? "회수 근거는 인정합니다. 그래도 현행 유지안과 비교했습니까? 안 하는 선택지도 공짜는 아니지만 비교는 해야죠."
       : "ROI가 감으로 쓰여 있어요. 절감액이든 매출이든 추정식 하나는 있어야 임원진이 움직입니다." });
-    debate.push({ who: "lead", text: has("risk")
+    debate.push({ who: "lead", mood: has("risk") ? "convinced" : "rebut", text: has("risk")
       ? "리스크 대응까지 적었네요. 그럼 파일럿으로 작게 검증하고 지표로 판단합시다."
       : "실패하면 누가 수습합니까? 보안이든 오류든 대응책 없이 전사 적용은 무리예요." });
-    debate.push({ who: "cfo", text: verdict === "승인"
+    debate.push({ who: "cfo", mood: verdict === "승인" ? "convinced" : verdict === "조건부 승인" ? "doubt" : "rebut", text: verdict === "승인"
       ? "좋습니다. 숫자와 일정과 리스크가 맞물려요. 이 정도면 결재 도장 찍을 수 있습니다."
       : verdict === "조건부 승인"
         ? "조건부입니다. 아래 보완점 세 가지만 채우면 통과 확률이 확 오릅니다."
@@ -94,6 +94,34 @@
     };
   }
 
+  var MOODS = ["neutral", "doubt", "rebut", "convinced"];
+  var STRONG_RE = /(반려|소원|장식|무리|감으로|지출|야근으로|누가 수습)/;
+
+  /* Mood for a turn. Uses turn.mood when valid, otherwise guesses from wording and order. */
+  function inferMood(turn, index, total, verdict) {
+    if (turn && MOODS.indexOf(turn.mood) !== -1) return turn.mood;
+    var text = String((turn && turn.text) || "");
+    if (STRONG_RE.test(text)) return "rebut";
+    if (/(좋습니다|인정|맞물려|통과|도장)/.test(text)) return "convinced";
+    if (index === total - 1) {
+      return verdict === "승인" ? "convinced" : verdict === "반려" ? "rebut" : "doubt";
+    }
+    if (index === 0) return "doubt";
+    return index % 2 === 1 ? "doubt" : "rebut";
+  }
+
+  /* Strong punchline turns get the shake impact. */
+  function isImpact(turn, mood) {
+    return mood === "rebut" || STRONG_RE.test(String((turn && turn.text) || ""));
+  }
+
+  /* API is only attempted on a real server, never on GitHub Pages or file:. */
+  function canUseApi(hostname, protocol) {
+    if (protocol === "file:") return false;
+    if (/(^|\.)github\.io$/i.test(String(hostname || ""))) return false;
+    return true;
+  }
+
   var PRESETS = [
     { id: "ai-tool", title: "AI 도구 도입안",
       text: "전 직원에게 AI 문서 작성 도구를 도입하겠습니다.\n월 구독료는 인당 3만원, 전체 120명 기준 월 360만원입니다.\n회의록과 보고서 작성 시간을 줄여 야근을 줄이는 것이 목표입니다." },
@@ -103,7 +131,8 @@
       text: "주간 정산 보고서를 자동 생성하는 시스템을 만들겠습니다.\n현재 매주 6시간이 걸리는 수작업을 자동화합니다.\n담당은 운영팀, 4주 파일럿 후 오류율과 절감 시간을 측정하겠습니다." }
   ];
 
-  var api = { maskSensitive: maskSensitive, analyze: analyze, PRESETS: PRESETS, SIGNALS: SIGNALS };
+  var api = { maskSensitive: maskSensitive, analyze: analyze, PRESETS: PRESETS, SIGNALS: SIGNALS,
+    MOODS: MOODS, inferMood: inferMood, isImpact: isImpact, canUseApi: canUseApi };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.BoardroomEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

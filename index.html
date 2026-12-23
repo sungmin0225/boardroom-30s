@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>까칠한 AI 임원진 | Boardroom 30s</title>
+<meta name="description" content="기획안 3줄을 넣으면 AI CFO와 현실파 팀장이 설전한 뒤 결재 통과 확률과 보완점 3가지를 내려주는 30초 체험 서비스">
+<meta property="og:title" content="까칠한 AI 임원진 (Boardroom 30s)">
+<meta property="og:description" content="기획안 3줄, 설전 30초, 결재 확률 판정">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23141822'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='%23f5c451' font-family='sans-serif' font-weight='bold'%3EB%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">B</div>
+    <div>
+      <h1>까칠한 AI 임원진</h1>
+      <p class="subtitle">Boardroom 30s, 기획안 3줄 결재 시뮬레이션</p>
+    </div>
+  </div>
+  <span id="engineBadge" class="badge badge-rule">규칙 기반 엔진</span>
+</header>
+
+<main class="layout">
+  <section class="panel input-panel" aria-label="기획안 입력">
+    <h2>1. 기획안 3줄 입력</h2>
+    <p class="hint">로그인 없이 무료로 체험합니다. 전화번호와 이메일, 주민번호처럼 보이는 정보는 자동으로 마스킹합니다.</p>
+    <div class="presets" role="group" aria-label="예시 프리셋">
+      <button type="button" class="preset" data-preset="0">AI 도구 도입안</button>
+      <button type="button" class="preset" data-preset="1">신규 프로젝트 예산안</button>
+      <button type="button" class="preset" data-preset="2">야근 줄이는 자동화 제안</button>
+    </div>
+    <label class="sr-only" for="proposal">기획안 입력</label>
+    <textarea id="proposal" rows="7" maxlength="1200" placeholder="예시&#10;전 직원에게 AI 문서 작성 도구를 도입하겠습니다.&#10;월 구독료는 인당 3만원입니다.&#10;보고서 작성 시간을 줄이는 것이 목표입니다."></textarea>
+    <div class="input-meta">
+      <span id="charCount">0 / 1200자</span>
+      <span id="maskNote" class="mask-note" hidden></span>
+    </div>
+    <button type="button" id="startBtn" class="primary">회의실 입장하기</button>
+    <p class="fineprint">판정은 예산, 리스크, 실행력 세 축으로 계산합니다. 실제 결재 결과를 보장하지 않는 체험용 시뮬레이션입니다.</p>
+
+    <div class="criteria" aria-label="평가 기준">
+      <h3>정량 평가 기준</h3>
+      <ul>
+        <li><strong>예산</strong><span>총비용 숫자, 회수 근거, 현행안 비교</span></li>
+        <li><strong>리스크</strong><span>성공 지표, 보안과 실패 대응, 사용자 근거</span></li>
+        <li><strong>실행력</strong><span>담당 지정, 일정과 파일럿, 투입 공수</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="panel room-panel" aria-label="회의실 설전">
+    <div class="room-head">
+      <h2>2. 회의실 단톡방</h2>
+      <span id="attemptBadge" class="badge" hidden>1차 심의</span>
+    </div>
+    <div class="members">
+      <div class="member cfo"><span class="avatar">CFO</span><div><strong>까칠한 AI CFO</strong><small>숫자와 ROI에 집착</small></div></div>
+      <div class="member lead"><span class="avatar">팀장</span><div><strong>현실파 팀장</strong><small>일정과 인력에 집착</small></div></div>
+    </div>
+    <div id="chat" class="chat" aria-live="polite">
+      <div class="empty-state" id="emptyState">
+        <p class="empty-title">아직 회의가 시작되지 않았습니다</p>
+        <p>왼쪽에 기획안을 넣고 회의실 입장하기를 누르면 두 임원이 2턴에서 3턴 설전을 벌입니다.</p>
+      </div>
+    </div>
+    <button type="button" id="skipBtn" class="ghost" hidden>설전 건너뛰고 판정 보기</button>
+  </section>
+
+  <section class="panel result-panel" id="resultPanel" aria-label="결재 판정" hidden>
+    <h2>3. 결재 판정</h2>
+    <div class="verdict-row">
+      <div class="prob-wrap">
+        <span class="prob-label">결재 통과 확률</span>
+        <span class="prob" id="probValue">0%</span>
+        <span class="delta" id="deltaValue" hidden></span>
+      </div>
+      <span class="verdict-badge" id="verdictBadge">조건부 승인</span>
+    </div>
+    <div class="gauge" aria-hidden="true"><div id="gaugeFill"></div></div>
+    <div class="dims" id="dims"></div>
+    <p class="found-line" id="foundLine"></p>
+    <h3>수정하면 확률이 오르는 보완점 3가지</h3>
+    <ol class="fixes" id="fixes"></ol>
+    <div class="actions">
+      <button type="button" id="retryBtn" class="primary">보완점 반영해서 재도전</button>
+      <button type="button" id="copyLinkBtn" class="secondary">결과 링크 복사</button>
+      <button type="button" id="downloadBtn" class="secondary">결과 이미지 저장</button>
+    </div>
+    <p class="share-note" id="shareNote" role="status"></p>
+  </section>
+</main>
+
+<footer>
+  <p>멀티 에이전트 설전 로그와 정량 평가를 한 화면에서 확인하는 AX 포트폴리오 데모입니다. 입력 내용은 서버에 저장하지 않으며, 공유 링크에는 입력 문장이 인코딩되어 포함됩니다.</p>
+</footer>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

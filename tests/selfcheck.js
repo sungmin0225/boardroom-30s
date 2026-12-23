@@ -307,4 +307,16 @@ check("(k) broad topic coverage from simulated cases, no generic leak", () => {
   });
 });
 
+check("(l) cat salary line is not misread as a pay negotiation", () => {
+  const text = "탕비실에 고양이 입사, 월급 츄르 30만원";
+  assert.notStrictEqual(engine.classifyTopic(text), "compensation");
+  assert.strictEqual(engine.classifyTopic(text), "vague");
+  const r = engine.analyze(text, 1);
+  assert.strictEqual(r.type, "vague");
+  assert.strictEqual(r.chips.length, 3);
+  /* pay nouns with a bargaining cue still classify as compensation */
+  assert.strictEqual(engine.classifyTopic("월급이 너무 적다, 올려주세요"), "compensation");
+  assert.strictEqual(engine.classifyTopic("희망 연봉을 제시합니다"), "compensation");
+});
+
 console.log("selfcheck passed: " + passed + " checks");

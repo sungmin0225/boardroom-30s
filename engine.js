@@ -120,8 +120,10 @@
        no-fun complaint does not turn it into a pay negotiation */
     if (/(노잼|재미없|재미 없|재미가 없|지루|몰입이 안|몰입도|번아웃|조직문화|분위기|수직적|성장 정체|의욕이 없|사기가 떨어)/.test(t)) return "morale";
     if (/(채용\s*(승인|해|하|을|요청)|사람을 뽑|인력 충원|헤드카운트|신규 인력|증원)/.test(t)) return "hiring";
+    /* Pay nouns alone are not a negotiation: require a bargaining cue, so
+       a playful line mentioning a salary is not read as a pay claim. */
     if (/(연봉|월급|급여|성과급|보너스|인센티브|처우)/.test(t) &&
-        /(연봉|월급|급여|성과급|보너스|인센티브|처우|적은|적다|올려|인상|보상|동결|재협상)/.test(t)) return "compensation";
+        /(적은|적다|올려|인상|보상|동결|재협상|희망|원하는|협상)/.test(t)) return "compensation";
     if (/(돈\s*(좀\s*)?(더|올려)|돈\s*주세요|돈\s*줘|퇴사|이직|사직|그만두겠|그만둘|보상해\s*주세요|보상해줘)/.test(t)) return "morale";
     if (/(외주|아웃소싱|업체에 맡|프리랜서 계약|파트너사 계약)/.test(t)) return "outsourcing";
     if (/(가격\s*(을\s*)?(인상|올리)|요금 인상|이용료[^.]{0,12}인상|구독[^.]{0,12}가격[^.]{0,12}(인상|올리)|단가 인상)/.test(t)) return "pricing";

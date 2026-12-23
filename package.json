@@ -1,0 +1,1 @@
+{"description":"까칠한 AI 임원진, 기획안 3줄 결재 시뮬레이션","name":"boardroom-30s","private":true,"scripts":{"start":"npx serve .","test":"node tests/selfcheck.js"},"version":"1.0.0"}

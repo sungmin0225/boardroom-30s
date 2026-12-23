@@ -113,6 +113,184 @@
     return f;
   }
 
+  /* ---------- topic type and number roles ---------- */
+  function classifyTopic(text) {
+    var t = String(text || "");
+    if (/(연봉|월급|급여|성과급|보너스|인센티브|처우|인상)/.test(t) &&
+        /(연봉|월급|급여|성과급|보너스|인센티브|처우|적은|적다|올려|인상|보상)/.test(t)) return "compensation";
+    if (/(자동화|수작업|반복 업무|자동 생성)/.test(t)) return "automation";
+    if (/(도구|구독|라이선스|소프트웨어|솔루션|플랫폼 도입)/.test(t)) return "tool";
+    if (/(프로젝트|서비스|개발|출시|신규|예산)/.test(t)) return "project";
+    return "other";
+  }
+
+  /* Tag each amount with its role from nearby keywords, so a revenue
+     figure or a current salary is never read as a budget request. */
+  function extractRoles(sentences) {
+    var roles = {};
+    var re = /(\d[\d,.]*)\s*(억|천만|백만|만)(?:\s*원)?/g;
+    (sentences || []).forEach(function (s) {
+      var m;
+      re.lastIndex = 0;
+      while ((m = re.exec(s)) !== null) {
+        var v = toMan(m[1], m[2]);
+        if (v == null) continue;
+        var before = s.slice(Math.max(0, m.index - 26), m.index);
+        var after = s.slice(m.index + m[0].length, m.index + m[0].length + 14);
+        var ctx = before + " " + after;
+        if (/(인상액|인상분|인상 요구액)/.test(before)) { if (roles.raiseAmount == null) roles.raiseAmount = v; }
+        else if (/(희망|목표|원하는)[^0-9]{0,6}(연봉|급여|월급)/.test(before)) { if (roles.desiredSalary == null) roles.desiredSalary = v; }
+        else if (/현재\s*(연봉|급여|월급)/.test(before)) { if (roles.currentSalary == null) roles.currentSalary = v; }
+        else if (/(연봉|급여|월급)/.test(before)) {
+          if (/(올려|인상|까지|원합니다|희망)/.test(after) && roles.desiredSalary == null) roles.desiredSalary = v;
+          else if (roles.currentSalary == null) roles.currentSalary = v;
+        }
+        else if (/(영업이익|이익|마진)/.test(before)) { if (roles.profit == null) roles.profit = v; }
+        else if (/(매출|성과|수익)/.test(before)) { if (roles.revenue == null) roles.revenue = v; }
+        else if (/(비용|예산|구독료|요청|총액)/.test(ctx)) { if (roles.cost == null) roles.cost = v; }
+      }
+      var pc = s.match(/(?:기여율|기여도)[^0-9]{0,6}(\d+(?:\.\d+)?)\s*(%|퍼센트)/);
+      if (pc && roles.contributionPercent == null) roles.contributionPercent = pc[1] + "%";
+    });
+    return roles;
+  }
+
+  var COMP_SIGNALS = [
+    { key: "desired", label: "희망 연봉", re: /(희망|목표|원하는)\s*(연봉|급여|월급)|인상액|인상 요구액/, dim: "budget", points: 22,
+      fix: "희망 연봉과 인상액을 숫자로 명시하기",
+      fixSentence: "희망 연봉과 인상액을 숫자로 명시하고 업계 시장 밴드와 동료 형평성 기준으로 비교하겠습니다.",
+      chip: { label: "희망 연봉 명시", sentence: "희망 연봉과 인상액을 숫자로 명시하고 업계 시장 밴드와 동료 형평성 기준으로 비교하겠습니다." } },
+    { key: "profit", label: "이익 기여", re: /(영업이익|이익 기여|마진|원가)/, dim: "budget", points: 22,
+      fix: "매출이 아니라 이익 기여액 보여주기",
+      fixSentence: "영업이익 기여액을 숫자로 제시하고 대체 채용 비용과 이탈 리스크를 함께 계산하겠습니다.",
+      chip: { label: "이익 기여 명시", sentence: "영업이익 기여액을 숫자로 제시하고 대체 채용 비용과 이탈 리스크를 함께 계산하겠습니다." } },
+    { key: "contribution", label: "본인 기여", re: /(기여율|본인 기여|기여도|담당 매출|주도)/, dim: "execution", points: 20,
+      fix: "성과 중 본인 기여율 명시하기",
+      fixSentence: "성과 중 본인 기여율을 숫자로 명시하고 핵심 계약이 내년에도 지속되는지 보여주겠습니다.",
+      chip: { label: "본인 기여율 명시", sentence: "성과 중 본인 기여율을 숫자로 명시하고 핵심 계약이 내년에도 지속되는지 보여주겠습니다." } },
+    { key: "fairness", label: "형평성 기준", re: /(형평|시장|업계|동료|밴드|비교)/, dim: "risk", points: 16,
+      fix: "동료와 시장 기준 대비 형평성 보여주기",
+      fixSentence: "동료 형평성과 업계 시장 밴드 기준으로 비교하겠습니다.",
+      chip: { label: "형평성 기준 명시", sentence: "동료 형평성과 업계 시장 밴드 기준으로 비교하겠습니다." } },
+    { key: "sustainability", label: "성과 지속성", re: /(지속|내년|반복 매출|계약 유지|파이프라인|재계약)/, dim: "risk", points: 16,
+      fix: "성과가 내년에도 지속되는지 보여주기",
+      fixSentence: "핵심 계약이 내년에도 지속되는지 보여주겠습니다.",
+      chip: { label: "성과 지속성 명시", sentence: "핵심 계약이 내년에도 지속되는지 보여주겠습니다." } },
+    { key: "retention", label: "이탈 리스크", re: /(이탈|대체|채용 비용|인수인계|핵심 인력|퇴사)/, dim: "execution", points: 16,
+      fix: "대체 인력과 이탈 비용 계산하기",
+      fixSentence: "대체 채용 비용과 이탈 리스크를 함께 계산하겠습니다.",
+      chip: { label: "이탈 비용 명시", sentence: "대체 채용 비용과 이탈 리스크를 함께 계산하겠습니다." } }
+  ];
+
+  var COMP_META = {
+    "반려": { stamp: "연봉 협상 결렬", headline: "희망액이 없어서 협상이 시작도 못 했습니다." },
+    "조건부 승인": { stamp: "인사팀 재검토 각", headline: "조금만 채우면 됩니다. 인사팀 재검토 각입니다." },
+    "승인": { stamp: "연봉 인상 확정", headline: "성과와 이익과 희망액이 맞물렸습니다. 연봉 인상 확정입니다." }
+  };
+
+  function analyzeCompensation(ctx) {
+    var roles = ctx.roles, plain = ctx.plain;
+    var found = [], missing = [];
+    var dims = { budget: 26, risk: 26, execution: 26 };
+    COMP_SIGNALS.forEach(function (s) {
+      if (plain.some(function (p) { return s.re.test(p); })) { found.push(s); dims[s.dim] += s.points; }
+      else missing.push(s);
+    });
+    if (roles.revenue != null) dims.budget += 18;
+    if (roles.currentSalary != null) dims.budget += 10;
+    if (roles.desiredSalary != null) dims.budget += 6;
+    if (roles.profit != null) dims.budget += 6;
+    if (roles.contributionPercent) dims.execution += 6;
+    var negPenalty = Math.min(12, ctx.negSentences.length * 4);
+    dims.risk -= negPenalty;
+    dims.execution -= negPenalty;
+    dims.budget = clamp(dims.budget, 5, 97);
+    dims.risk = clamp(dims.risk, 5, 97);
+    dims.execution = clamp(dims.execution, 5, 97);
+    var probability = clamp(dims.budget * 0.40 + dims.risk * 0.32 + dims.execution * 0.28, 4, 96);
+    var verdict = verdictOf(probability);
+    var has = function (k) { return found.some(function (s) { return s.key === k; }); };
+    var rev = roles.revenue != null ? fmtMan(roles.revenue) : null;
+    var cur = roles.currentSalary != null ? fmtMan(roles.currentSalary) : null;
+    var want = roles.desiredSalary != null ? fmtMan(roles.desiredSalary) : null;
+    var debate = [];
+    var cfo1;
+    if (want && cur && roles.desiredSalary > roles.currentSalary) {
+      cfo1 = "희망 연봉 " + want + ", 현재 " + cur + " 대비 인상액은 " +
+        fmtMan(roles.desiredSalary - roles.currentSalary) + "입니다. " +
+        (rev ? "매출 " + rev + " 중 이익과 본인 기여가 그 인상액을 감당합니까?" : "그 인상액을 감당할 이익 근거가 어디 있습니까?");
+    } else if (rev && cur) {
+      cfo1 = "매출 " + rev + "은 성과로 인정합니다. 그런데 그 매출에서 이익이 얼마 남았고, 본인 기여는 몇 퍼센트입니까? 연봉 " +
+        cur + "이 적다는 말만으로는 인상액을 정할 수 없습니다. 그래서 얼마를 원합니까?";
+    } else if (cur) {
+      cfo1 = "연봉 " + cur + "이 적다는 주장은 알겠습니다. 그런데 희망 연봉이 얼마입니까? 인상액이 없으면 협상 테이블에 올릴 숫자가 없습니다.";
+    } else if (rev) {
+      cfo1 = "매출 " + rev + "은 성과로 인정합니다. 그런데 현재 연봉과 희망 연봉이 둘 다 없네요. 얼마에서 얼마로 올리자는 겁니까?";
+    } else {
+      cfo1 = "연봉 얘기인 건 알겠습니다. 그런데 현재 연봉도, 희망 연봉도, 성과 숫자도 없네요. 숫자가 없으면 협상이 아니라 하소연입니다.";
+    }
+    debate.push({ who: "cfo", mood: want ? "doubt" : "rebut", text: cfo1 });
+    var lead1 = (has("fairness") && has("sustainability"))
+      ? "형평성 기준과 성과 지속성까지 적었네요. 그럼 팀 안에서도 설명이 됩니다. 같은 기준을 동료에게도 적용할 수 있는지만 확인합시다."
+      : "팀 입장에서는 형평성이 먼저예요. 같은 성과를 낸 동료와 기준이 다르면 팀이 흔들립니다. 그리고 이 성과가 내년에도 지속됩니까, 올해 한 번입니까?";
+    debate.push({ who: "lead", mood: (has("fairness") && has("sustainability")) ? "doubt" : "rebut", text: lead1 });
+    if (ctx.negSentences.length) {
+      var q = ctx.negSentences[0].replace(/[.!?\s]+$/, "");
+      if (q.length > 26) q = q.slice(0, 26) + "...";
+      debate.push({ who: "lead", mood: "rebut",
+        text: "'" + q + "'라고 쓰셨네요. 정해지지 않은 숫자로는 연봉 협상을 시작할 수 없습니다." });
+    }
+    var cfo2 = (has("profit") && has("contribution"))
+      ? "이익 기여와 본인 기여율이 보이니 숫자는 맞물립니다. 남은 건 인건비 비중이 매출 대비 적정한지, 형평성 기준과 어긋나지 않는지입니다."
+      : (rev ? "매출 " + rev + "이어도 남는 이익이 안 보이면 인상 재원이 없습니다. 매출이 아니라 이익 기여와 본인 기여율로 다시 가져오세요."
+             : "성과 숫자가 이익으로 이어지는지 안 보입니다. 매출이 아니라 이익 기여와 본인 기여율로 다시 가져오세요.");
+    debate.push({ who: "cfo", mood: (has("profit") && has("contribution")) ? "doubt" : "rebut", text: cfo2 });
+    var lead2 = has("retention")
+      ? "대체 인력과 이탈 리스크까지 계산했네요. 핵심 인력이 빠지는 비용이 더 크다는 논리는 통합니다."
+      : "솔직히 이탈하면 대체 인력을 뽑는 비용이 더 큽니다. 다만 그 논리만으로 올리면 다음 사람도 같은 카드를 꺼냅니다. 성과 기준을 같이 정합시다.";
+    debate.push({ who: "lead", mood: has("retention") ? "convinced" : "rebut", text: lead2 });
+    debate.push({ who: "cfo", mood: verdict === "승인" ? "convinced" : verdict === "조건부 승인" ? "doubt" : "rebut", text: verdict === "승인"
+      ? "좋습니다. 성과와 이익과 희망액이 맞물려요. 이 정도면 연봉 인상안 결재하겠습니다."
+      : verdict === "조건부 승인"
+        ? "조건부입니다. 아래 보완점 세 가지만 채우면 인상 폭을 확정할 수 있습니다."
+        : "반려입니다. 매출 자랑만으로는 연봉을 올릴 수 없습니다. 희망액과 기여율과 이익을 적어 다시 오세요." });
+    var fixes = missing.slice(0, 3);
+    var polish = [
+      { label: "숫자 출처", fix: "성과 숫자의 출처와 측정 방법 적기", fixSentence: "성과 숫자의 출처와 측정 방법을 함께 적겠습니다." },
+      { label: "인상 시점", fix: "인상 적용 시점과 소급 여부 적기", fixSentence: "인상 적용 시점과 소급 여부를 함께 적겠습니다." },
+      { label: "다음 목표", fix: "인상 후 다음 성과 목표 적기", fixSentence: "인상 후 다음 성과 목표를 숫자로 적겠습니다." }
+    ];
+    while (fixes.length < 3) fixes.push(polish[fixes.length]);
+    var wantAmt = roles.currentSalary != null ? Math.round(roles.currentSalary * 1.25 / 100) * 100 : 7500;
+    var profitAmt = roles.revenue != null ? Math.round(roles.revenue * 0.2 / 100) * 100 : 10000;
+    var numericSentence = {
+      desired: "희망 연봉은 " + fmtMan(wantAmt) + "이며 인상액은 " +
+        fmtMan(Math.max(100, wantAmt - (roles.currentSalary || 6000))) +
+        "입니다. 업계 시장 밴드와 동료 형평성 기준으로 비교했습니다.",
+      contribution: "성과 중 본인 기여율은 60%이며 핵심 계약이 내년에도 지속됩니다.",
+      profit: "영업이익 기여액은 " + fmtMan(profitAmt) + "이며 대체 채용 비용과 이탈 리스크를 함께 계산했습니다."
+    };
+    fixes.forEach(function (f) { if (numericSentence[f.key]) f.fixSentence = numericSentence[f.key]; });
+    var chips = [];
+    ["desired", "contribution", "profit", "fairness", "sustainability", "retention"].forEach(function (k) {
+      if (chips.length >= 3) return;
+      var s = COMP_SIGNALS.filter(function (x) { return x.key === k; })[0];
+      if (!has(k)) chips.push({ label: s.chip.label, sentence: numericSentence[k] || s.chip.sentence });
+    });
+    polish.forEach(function (p) { if (chips.length < 3) chips.push({ label: p.label, sentence: p.fixSentence }); });
+    var meta = COMP_META[verdict];
+    return {
+      maskedText: ctx.text, maskedKinds: ctx.maskedKinds, topic: ctx.topic, type: "compensation",
+      dims: dims, probability: probability, verdict: verdict,
+      headline: meta.headline, stamp: meta.stamp,
+      found: found.map(function (s) { return s.label; }),
+      foundKeys: found.map(function (s) { return s.key; }),
+      facts: ctx.facts, roles: roles, negations: ctx.negSentences,
+      fixes: fixes.map(function (s) { return { label: s.label, fix: s.fix, fixSentence: s.fixSentence }; }),
+      chips: chips, debate: debate, punchline: pickPunchline(debate), attempt: ctx.attempt
+    };
+  }
+
   /* ---------- verdict ---------- */
   function verdictOf(probability) {
     return probability >= 80 ? "승인" : probability >= 60 ? "조건부 승인" : "반려";
@@ -134,6 +312,13 @@
     var negSentences = sentences.filter(isNegated);
     var plain = sentences.filter(function (s) { return !isNegated(s); });
     var facts = extractFacts(plain.join("\n"));
+    var roles = extractRoles(plain);
+    var type = classifyTopic(text);
+    if (type === "compensation") {
+      var earlyTopic = ((sentences[0] || "").replace(/[.!?\s]+$/, "") || "이 기획안").slice(0, 42);
+      return analyzeCompensation({ text: text, maskedKinds: maskedResult.masked, topic: earlyTopic,
+        plain: plain, negSentences: negSentences, facts: facts, roles: roles, attempt: attempt || 1 });
+    }
     var found = [], missing = [];
     var dims = { budget: 18, risk: 18, execution: 18 };
     SIGNALS.forEach(function (s) {
@@ -183,6 +368,9 @@
         cfoMood = "rebut";
         cfoText = "월 " + monthly + "이라고 작게 쓰셨네요. 1년이면 " + yearly + "입니다. 일부러 월로 쓰셨죠?" + check;
       }
+    } else if (facts.amount != null && roles.revenue != null && roles.cost == null && facts.amount === roles.revenue) {
+      cfoMood = "doubt";
+      cfoText = "매출 " + fmtMan(roles.revenue) + "은 성과 숫자네요. 그런데 이 안건에 드는 비용은 얼마입니까? 성과와 비용을 섞으면 판단이 안 됩니다.";
     } else if (facts.amount != null) {
       cfoMood = has("roi") ? "doubt" : "rebut";
       cfoText = "\"" + topic + "\"에 " + fmtMan(facts.amount) + " 요청이시네요. 그 돈이 언제 돌아옵니까? 회수 시점이 안 보이면 예산은 그냥 지출입니다.";
@@ -228,7 +416,9 @@
       : "ROI가 감으로 쓰여 있어요. 절감액이든 매출이든 추정식 하나는 있어야 임원진이 움직입니다." });
     debate.push({ who: "lead", mood: has("risk") ? "convinced" : "rebut", text: has("risk")
       ? "리스크 대응까지 적었네요. 그럼 파일럿으로 작게 검증하고 지표로 판단합시다."
-      : "실패하면 누가 수습합니까? 보안이든 오류든 대응책 없이 전사 적용은 무리예요." });
+      : type === "other"
+        ? "실패하면 누가 수습합니까? 가장 큰 리스크 하나와 대응책은 적어 주세요."
+        : "실패하면 누가 수습합니까? 보안이든 오류든 대응책 없이 전사 적용은 무리예요." });
     debate.push({ who: "cfo", mood: verdict === "승인" ? "convinced" : verdict === "조건부 승인" ? "doubt" : "rebut", text: verdict === "승인"
       ? "좋습니다. \"" + topic + "\" 건은 숫자와 일정과 리스크가 맞물려요. 이 정도면 결재 도장 찍을 수 있습니다."
       : verdict === "조건부 승인"
@@ -236,12 +426,12 @@
         : "\"" + topic + "\" 건은 반려입니다. 아이디어가 나쁜 게 아니라 근거가 비어 있어요. 보완해서 다시 오세요." });
     var meta = verdictMeta(verdict);
     return {
-      maskedText: text, maskedKinds: maskedResult.masked, topic: topic,
+      maskedText: text, maskedKinds: maskedResult.masked, topic: topic, type: type,
       dims: dims, probability: probability, verdict: verdict,
       headline: meta.headline, stamp: meta.stamp,
       found: found.map(function (s) { return s.label; }),
       foundKeys: found.map(function (s) { return s.key; }),
-      facts: facts, negations: negSentences,
+      facts: facts, roles: roles, negations: negSentences,
       fixes: fixes.map(function (s) { return { label: s.label, fix: s.fix, fixSentence: s.fixSentence }; }),
       chips: buildChips(facts, found, missing),
       debate: debate, punchline: pickPunchline(debate), attempt: attempt || 1
@@ -338,7 +528,8 @@
   var api = { maskSensitive: maskSensitive, analyze: analyze, PRESETS: PRESETS, SIGNALS: SIGNALS,
     MOODS: MOODS, inferMood: inferMood, isImpact: isImpact, canUseApi: canUseApi,
     verdictOf: verdictOf, verdictMeta: verdictMeta, pickPunchline: pickPunchline,
-    isNegated: isNegated, extractFacts: extractFacts, fmtMan: fmtMan };
+    isNegated: isNegated, extractFacts: extractFacts, fmtMan: fmtMan,
+    classifyTopic: classifyTopic, extractRoles: extractRoles, COMP_SIGNALS: COMP_SIGNALS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.BoardroomEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

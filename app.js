@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var proposal = $("proposal"), chat = $("chat"), startBtn = $("startBtn");
   var attempt = 0, lastProb = null, lastResult = null, timers = [], running = false;
+  var lastInput = "";
   var resultToken = 0;
   var RULE_BADGE = "규칙 기반 심의";
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -263,6 +264,11 @@
     var vb = $("verdictBadge");
     vb.textContent = result.verdict;
     vb.className = "verdict-badge " + cls + " pending";
+    var meta = E.verdictMeta(result.verdict);
+    var ms = $("memeStamp");
+    ms.textContent = result.stamp || meta.stamp;
+    ms.className = "verdict-badge meme-stamp " + cls + " pending";
+    $("verdictHeadline").textContent = result.headline || meta.headline;
 
     var delta = $("deltaValue");
     delta.hidden = true;
@@ -281,6 +287,7 @@
     $("fixes").innerHTML = result.fixes.map(function (f) {
       return "<li><strong>" + esc(f.label) + "</strong> - " + esc(f.fix) + "</li>";
     }).join("");
+    renderChips(result);
     panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
 
     /* 1. probability count up with ring fill */
@@ -292,6 +299,10 @@
         /* 2. stamp */
         vb.classList.remove("pending");
         if (!reduceMotion) { retrigger(vb, "stamp"); retrigger(panel, "thud"); }
+        wait(300, function () {
+          ms.classList.remove("pending");
+          if (!reduceMotion) retrigger(ms, "stamp");
+        }, token);
         /* 3. delta chip */
         if (d !== null) wait(380, function () { showDelta(delta, d); }, token);
       }, token);
@@ -308,6 +319,52 @@
         }, null, token);
       }, token);
     });
+  }
+
+  /* ---------- retry chips ---------- */
+  function chipsFor(result) {
+    if (Array.isArray(result.chips) && result.chips.length) return result.chips.slice(0, 3);
+    return (result.fixes || []).slice(0, 3).map(function (f) {
+      return { label: f.label, sentence: f.fixSentence || f.fix };
+    });
+  }
+  function selectedChips() {
+    return Array.prototype.filter.call($("chips").querySelectorAll(".chip"), function (b) {
+      return b.getAttribute("aria-pressed") === "true";
+    }).map(function (b) { return b.dataset.sentence; });
+  }
+  function retryText(sentences) {
+    return (lastInput + "\n" + sentences.join("\n")).slice(0, 1200);
+  }
+  function updateChipPreview() {
+    var el = $("chipPreview"), picked = selectedChips();
+    if (!lastResult) { el.textContent = ""; return; }
+    if (!picked.length) {
+      el.textContent = "보완 칩을 하나 이상 고르면 예상 확률을 미리 보여드립니다.";
+      return;
+    }
+    var before = Math.round(lastResult.probability);
+    var after = E.analyze(retryText(picked), attempt + 1).probability;
+    el.innerHTML = "선택 " + picked.length + "개 반영 시 <b>예상 " + before + "% -> " + after + "%</b>";
+  }
+  function renderChips(result) {
+    var box = $("chips");
+    box.innerHTML = "";
+    chipsFor(result).forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.setAttribute("aria-pressed", "false");
+      b.dataset.sentence = c.sentence;
+      b.title = c.sentence;
+      b.textContent = c.label;
+      b.addEventListener("click", function () {
+        b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") === "true" ? "false" : "true");
+        updateChipPreview();
+      });
+      box.appendChild(b);
+    });
+    updateChipPreview();
   }
 
   function showDelta(el, d) {
@@ -361,6 +418,7 @@
     startBtn.textContent = "임원진 소집 중";
     var masked = E.maskSensitive(raw);
     if (masked.masked.length) proposal.value = masked.text;
+    lastInput = masked.text.trim();
     updateCount();
     var ruleRun = function () { runResult(E.analyze(masked.text, attempt), false); };
     if (!E.canUseApi(location.hostname, location.protocol)) { ruleRun(); return; }
@@ -375,15 +433,17 @@
   startBtn.addEventListener("click", start);
 
   $("retryBtn").addEventListener("click", function () {
-    if (!lastResult) return;
-    var additions = lastResult.fixes.map(function (f) { return f.fixSentence; }).join("\n");
-    var current = proposal.value.trim();
-    proposal.value = (current + "\n" + additions).slice(0, 1200);
+    if (!lastResult || startBtn.disabled) return;
+    var picked = selectedChips();
+    if (!picked.length) {
+      $("chipPreview").textContent = "재도전 전에 보완 칩을 하나 이상 골라 주세요.";
+      return;
+    }
+    proposal.value = retryText(picked);
     updateCount();
-    proposal.focus();
-    proposal.setSelectionRange(proposal.value.length, proposal.value.length);
-    document.querySelector(".input-panel").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-    $("shareNote").textContent = "보완 문장을 입력칸에 넣었습니다. 다듬은 뒤 회의실 입장하기를 다시 누르세요.";
+    $("shareNote").textContent = "선택한 보완 문장을 붙여 재심의합니다.";
+    document.querySelector(".room-panel").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    start();
   });
 
   function shareUrl() {
@@ -402,43 +462,177 @@
     } else prompt("아래 링크를 복사하세요", url);
   });
 
-  $("downloadBtn").addEventListener("click", function () {
-    if (!lastResult) return;
+  /* ---------- share card (PNG) ---------- */
+  function loadFace(who, mood) {
+    return new Promise(function (resolve) {
+      /* standalone SVG is strict XML: drop duplicate attributes (keep the first, like the HTML parser) */
+      var svg = avatarSvg(who, mood).replace(/<[a-zA-Z][^>]*>/g, function (tag) {
+        var seen = {};
+        return tag.replace(/\s([a-zA-Z:-]+)="[^"]*"/g, function (m, name) {
+          if (seen[name]) return "";
+          seen[name] = true;
+          return m;
+        });
+      }).replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" ');
+      var img = new Image(), settled = false;
+      function finish(v) { if (!settled) { settled = true; resolve(v); } }
+      img.onload = function () { finish(img); };
+      img.onerror = function () { finish(null); };
+      setTimeout(function () { finish(null); }, 2000);
+      try { img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); } catch (e) { finish(null); }
+    });
+  }
+
+  function roundRect(x, l, t, w, h, r) {
+    x.beginPath();
+    x.moveTo(l + r, t); x.lineTo(l + w - r, t); x.quadraticCurveTo(l + w, t, l + w, t + r);
+    x.lineTo(l + w, t + h - r); x.quadraticCurveTo(l + w, t + h, l + w - r, t + h);
+    x.lineTo(l + r, t + h); x.quadraticCurveTo(l, t + h, l, t + h - r);
+    x.lineTo(l, t + r); x.quadraticCurveTo(l, t, l + r, t); x.closePath();
+  }
+
+  /* wraps by words, then by characters for long tokens; returns next y */
+  function wrapText(x, text, left, y, maxW, lineH, maxLines) {
+    var rows = [], row = "";
+    String(text).split(/\s+/).forEach(function (w) {
+      var tryRow = row ? row + " " + w : w;
+      if (x.measureText(tryRow).width <= maxW) { row = tryRow; return; }
+      if (row) rows.push(row);
+      row = "";
+      Array.prototype.forEach.call(w, function (ch) {
+        if (x.measureText(row + ch).width > maxW) { rows.push(row); row = ""; }
+        row += ch;
+      });
+    });
+    if (row) rows.push(row);
+    if (maxLines && rows.length > maxLines) {
+      rows = rows.slice(0, maxLines);
+      var last = rows[maxLines - 1];
+      while (last.length && x.measureText(last + "...").width > maxW) last = last.slice(0, -1);
+      rows[maxLines - 1] = last + "...";
+    }
+    rows.forEach(function (r) { x.fillText(r, left, y); y += lineH; });
+    return y;
+  }
+
+  var CARD_COLORS = { ok: "#57d977", cond: "#ffb84d", no: "#ff7a6b" };
+  var FACE_STYLE = { cfo: { bg: "#5a2c27", line: "#ff7a6b" }, lead: { bg: "#1d4f4b", line: "#3fd0c9" } };
+
+  function drawCard(r, faces) {
     var c = document.createElement("canvas");
     c.width = 1080; c.height = 1350;
     var x = c.getContext("2d");
+    var cls = r.verdict === "승인" ? "ok" : r.verdict === "조건부 승인" ? "cond" : "no";
+    var tone = CARD_COLORS[cls], meta = E.verdictMeta(r.verdict);
+    var prob = Math.max(0, Math.min(100, Math.round(r.probability)));
+    x.textBaseline = "alphabetic";
     x.fillStyle = "#141822"; x.fillRect(0, 0, 1080, 1350);
     x.strokeStyle = "#f5c451"; x.lineWidth = 6; x.strokeRect(36, 36, 1008, 1278);
-    x.fillStyle = "#eef1f8"; x.font = "bold 54px sans-serif";
-    x.fillText("까칠한 AI 임원진", 80, 140);
-    x.fillStyle = "#9aa6bf"; x.font = "34px sans-serif";
-    x.fillText("Boardroom 30s 결재 판정", 80, 196);
-    x.fillStyle = "#f5c451"; x.font = "900 190px sans-serif";
-    x.fillText(lastResult.probability + "%", 80, 430);
-    x.fillStyle = "#eef1f8"; x.font = "bold 52px sans-serif";
-    x.fillText(lastResult.verdict, 80, 520);
-    x.font = "36px sans-serif"; x.fillStyle = "#9aa6bf";
-    x.fillText("예산 " + lastResult.dims.budget + "점   리스크 " + lastResult.dims.risk +
-      "점   실행력 " + lastResult.dims.execution + "점", 80, 610);
-    x.fillStyle = "#eef1f8"; x.font = "bold 40px sans-serif";
-    x.fillText("보완점 3가지", 80, 720);
-    x.font = "34px sans-serif";
-    lastResult.fixes.forEach(function (f, i) {
-      var line = (i + 1) + ". " + f.label + " - " + f.fix;
-      var words = line.split(" "), row = "", y = 800 + i * 130;
-      words.forEach(function (w) {
-        if (x.measureText(row + w).width > 900) { x.fillText(row, 80, y); y += 46; row = ""; }
-        row += w + " ";
-      });
-      x.fillText(row, 80, y);
-    });
+
+    x.fillStyle = "#eef1f8"; x.font = "bold 50px sans-serif";
+    x.fillText("까칠한 AI 임원진", 80, 125);
     x.fillStyle = "#9aa6bf"; x.font = "30px sans-serif";
-    x.fillText("기획안 3줄, 설전 30초, 결재 확률 판정", 80, 1240);
-    var a = document.createElement("a");
-    a.download = "boardroom-30s-result.png";
-    a.href = c.toDataURL("image/png");
-    a.click();
-    $("shareNote").textContent = "결과 이미지를 저장했습니다.";
+    x.fillText("Boardroom 30s 결재 판정", 80, 172);
+
+    x.fillStyle = tone; x.font = "900 170px sans-serif";
+    x.fillText(prob + "%", 72, 360);
+    x.fillStyle = "#9aa6bf"; x.font = "bold 26px sans-serif";
+    x.fillText("결재 통과 확률", 84, 402);
+    x.fillStyle = tone; x.font = "900 52px sans-serif";
+    x.fillText(r.verdict, 80, 470);
+
+    /* meme stamp, tilted double box */
+    var stamp = r.stamp || meta.stamp;
+    x.save();
+    x.font = "900 40px sans-serif";
+    var sw = x.measureText(stamp).width + 64, sh = 92;
+    x.translate(790, 330); x.rotate(-8 * Math.PI / 180);
+    x.fillStyle = "rgba(255,255,255,0.04)";
+    roundRect(x, -sw / 2, -sh / 2, sw, sh, 14); x.fill();
+    x.strokeStyle = tone; x.lineWidth = 5; x.stroke();
+    roundRect(x, -sw / 2 + 9, -sh / 2 + 9, sw - 18, sh - 18, 9); x.lineWidth = 2; x.stroke();
+    x.fillStyle = tone; x.textAlign = "center"; x.textBaseline = "middle";
+    x.fillText(stamp, 0, 2);
+    x.restore();
+
+    x.fillStyle = "#eef1f8"; x.font = "bold 34px sans-serif";
+    wrapText(x, r.headline || meta.headline, 80, 540, 920, 44, 2);
+
+    /* faces and punchline */
+    var punch = r.punchline || E.pickPunchline(r.debate) || { who: "cfo", text: "" };
+    if (typeof punch === "string") punch = { who: "cfo", text: punch };
+    var bubbleLeft = 80;
+    if (faces) {
+      [["cfo", 80], ["lead", 230]].forEach(function (f) {
+        var img = faces[f[0]], cx = f[1] + 65, cy = 690, rad = 65;
+        x.save();
+        x.beginPath(); x.arc(cx, cy, rad, 0, Math.PI * 2); x.closePath();
+        x.fillStyle = FACE_STYLE[f[0]].bg; x.fill();
+        x.clip();
+        if (img) x.drawImage(img, cx - rad, cy - rad, rad * 2, rad * 2);
+        x.restore();
+        x.beginPath(); x.arc(cx, cy, rad, 0, Math.PI * 2);
+        x.strokeStyle = FACE_STYLE[f[0]].line; x.lineWidth = punch.who === f[0] ? 6 : 3; x.stroke();
+        x.fillStyle = "#9aa6bf"; x.font = "bold 22px sans-serif"; x.textAlign = "center";
+        x.fillText(NAMES[f[0]], cx, cy + rad + 32);
+        x.textAlign = "left";
+      });
+      bubbleLeft = 400;
+    }
+    var bw = 1000 - bubbleLeft;
+    x.fillStyle = "#1d2435";
+    roundRect(x, bubbleLeft, 600, bw, 210, 22); x.fill();
+    x.strokeStyle = FACE_STYLE[punch.who === "lead" ? "lead" : "cfo"].line; x.lineWidth = 3; x.stroke();
+    x.fillStyle = FACE_STYLE[punch.who === "lead" ? "lead" : "cfo"].line; x.font = "bold 24px sans-serif";
+    x.fillText(NAMES[punch.who === "lead" ? "lead" : "cfo"], bubbleLeft + 26, 642);
+    x.fillStyle = "#eef1f8"; x.font = "bold 29px sans-serif";
+    wrapText(x, punch.text, bubbleLeft + 26, 684, bw - 52, 38, 3);
+
+    /* three axes */
+    DIM_INFO.forEach(function (info, i) {
+      var left = 80 + i * 315, v = Math.max(0, Math.min(100, Number(r.dims[info[0]]) || 0));
+      x.fillStyle = "#eef1f8"; x.font = "bold 30px sans-serif";
+      x.fillText(info[1], left, 880);
+      x.fillStyle = "#f5c451"; x.textAlign = "right";
+      x.fillText(v + "점", left + 285, 880);
+      x.textAlign = "left";
+      x.fillStyle = "#20283c"; roundRect(x, left, 898, 285, 14, 7); x.fill();
+      if (v > 0) { x.fillStyle = "#f5c451"; roundRect(x, left, 898, Math.max(14, 285 * v / 100), 14, 7); x.fill(); }
+    });
+
+    x.fillStyle = "#eef1f8"; x.font = "bold 36px sans-serif";
+    x.fillText("보완점 3가지", 80, 990);
+    x.font = "30px sans-serif";
+    var y = 1045;
+    (r.fixes || []).slice(0, 3).forEach(function (f, i) {
+      x.fillStyle = "#f5c451"; x.fillText((i + 1) + ".", 80, y);
+      x.fillStyle = "#eef1f8";
+      y = wrapText(x, f.label + " - " + f.fix, 120, y, 880, 40, 2) + 18;
+    });
+    x.fillStyle = "#9aa6bf"; x.font = "28px sans-serif";
+    x.fillText("기획안 3줄, 설전 30초, 결재 확률 판정", 80, 1272);
+    return c;
+  }
+
+  $("downloadBtn").addEventListener("click", function () {
+    if (!lastResult) return;
+    var r = lastResult;
+    var punch = r.punchline || E.pickPunchline(r.debate) || {};
+    var speaker = punch.who === "lead" ? "lead" : "cfo";
+    var happy = r.verdict === "승인";
+    var moodFor = function (who) { return happy ? "convinced" : who === speaker ? "rebut" : "doubt"; };
+    $("shareNote").textContent = "결과 이미지를 만드는 중입니다.";
+    Promise.all([loadFace("cfo", moodFor("cfo")), loadFace("lead", moodFor("lead"))]).then(function (imgs) {
+      var faces = imgs[0] || imgs[1] ? { cfo: imgs[0], lead: imgs[1] } : null;
+      var url;
+      try { url = drawCard(r, faces).toDataURL("image/png"); }
+      catch (e) { url = drawCard(r, null).toDataURL("image/png"); }
+      var a = document.createElement("a");
+      a.download = "boardroom-30s-result.png";
+      a.href = url;
+      document.body.appendChild(a); a.click(); a.remove();
+      $("shareNote").textContent = "결과 이미지를 저장했습니다.";
+    });
   });
 
   (function restoreFromHash() {

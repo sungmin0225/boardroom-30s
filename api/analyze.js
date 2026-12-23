@@ -17,7 +17,8 @@ function buildPrompt(text) {
     "아래 기획안을 예산, 리스크, 실행력 세 축으로 평가하세요.",
     "CFO는 숫자와 ROI를, 팀장은 일정과 인력을 집요하게 묻습니다.",
     "반드시 JSON만 출력하세요. 마크다운 금지.",
-    '형식: {"probability":0-100,"verdict":"승인|조건부 승인|반려","dims":{"budget":0-100,"risk":0-100,"execution":0-100},"debate":[{"who":"cfo","text":"..."},{"who":"lead","text":"..."},{"who":"cfo","text":"..."},{"who":"lead","text":"..."},{"who":"cfo","text":"..."}],"fixes":[{"label":"...","fix":"...","fixSentence":"..."},{"label":"...","fix":"...","fixSentence":"..."},{"label":"...","fix":"...","fixSentence":"..."}],"found":["..."]}',
+    '형식: {"probability":0-100,"verdict":"승인(80 이상)|조건부 승인(60~79)|반려(60 미만)","dims":{"budget":0-100,"risk":0-100,"execution":0-100},"debate":[{"who":"cfo","text":"..."},{"who":"lead","text":"..."},{"who":"cfo","text":"..."},{"who":"lead","text":"..."},{"who":"cfo","text":"..."}],"fixes":[{"label":"...","fix":"...","fixSentence":"..."},{"label":"...","fix":"...","fixSentence":"..."},{"label":"...","fix":"...","fixSentence":"..."}],"chips":[{"label":"...","sentence":"..."},{"label":"...","sentence":"..."},{"label":"...","sentence":"..."}],"found":["..."]}',
+    "CFO는 입력의 금액을 직접 인용하고 월 금액이면 1년 총액으로 환산해 지적하세요. 팀장은 인원과 기간을 직접 인용하세요.",
     "UI 문구에 가운뎃점을 쓰지 마세요. 개인정보를 지어내지 마세요.",
     "기획안:",
     text
@@ -65,7 +66,8 @@ async function callGemini(text) {
 function sanitize(raw, fallback) {
   if (!raw || typeof raw !== "object") return null;
   const probability = clamp(raw.probability, 4, 96);
-  const verdict = probability >= 72 ? "승인" : probability >= 48 ? "조건부 승인" : "반려";
+  const verdict = engine.verdictOf(probability);
+  const meta = engine.verdictMeta(verdict);
   const dims = {
     budget: clamp(raw.dims && raw.dims.budget, 5, 97),
     risk: clamp(raw.dims && raw.dims.risk, 5, 97),
@@ -84,8 +86,17 @@ function sanitize(raw, fallback) {
       }))
     : [];
   if (debate.length < 2 || fixes.length < 3) return null;
+  const chips = Array.isArray(raw.chips)
+    ? raw.chips.filter((c) => c && c.label && c.sentence).slice(0, 3).map((c) => ({
+        label: String(c.label).replace(/[\u00b7\u2022\u318d]/g, ",").slice(0, 20),
+        sentence: String(c.sentence).replace(/[\u00b7\u2022\u318d]/g, ",").slice(0, 160)
+      }))
+    : [];
   return Object.assign({}, fallback, {
     probability, verdict, dims, debate, fixes,
+    headline: meta.headline, stamp: meta.stamp,
+    punchline: engine.pickPunchline(debate),
+    chips: chips.length === 3 ? chips : fallback.chips,
     found: Array.isArray(raw.found) ? raw.found.map(String).slice(0, 9) : fallback.found,
     engine: "llm"
   });

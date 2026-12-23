@@ -105,4 +105,109 @@ check("weak input debate has at least one rebut punchline", () => {
   assert.ok(r.debate.some((t) => t.mood === "rebut"));
 });
 
+const STRONG_TEXT =
+  "월 비용 300만원, 총예산 3600만원으로 AI 도구를 도입합니다. 절감액 추정식으로 6개월 회수를 제시하고 현행 유지안과 비교했습니다. " +
+  "담당은 운영팀, 4주 파일럿 후 중단 기준을 정했습니다. 투입 공수는 주 4시간이며 기존 보고서 업무를 줄입니다. " +
+  "성공 지표는 오류율과 절감 시간으로 매주 측정합니다. 보안 리스크와 롤백 계획을 세웠고 현업 인터뷰 근거를 첨부했습니다.";
+
+check("verdict thresholds 60 and 80 in engine and api", () => {
+  assert.strictEqual(engine.verdictOf(59), "반려");
+  assert.strictEqual(engine.verdictOf(60), "조건부 승인");
+  assert.strictEqual(engine.verdictOf(79), "조건부 승인");
+  assert.strictEqual(engine.verdictOf(80), "승인");
+  const api = fs.readFileSync(path.join(__dirname, "..", "api/analyze.js"), "utf8");
+  assert.ok(/engine\.verdictOf\(probability\)/.test(api));
+  assert.ok(!/>= 72|>= 48/.test(api));
+});
+
+check("(a) all 3 presets are rejected on first run, under 60", () => {
+  engine.PRESETS.forEach((p) => {
+    const r = engine.analyze(p.text, 1);
+    assert.strictEqual(r.verdict, "반려", p.id + " " + r.probability);
+    assert.ok(r.probability < 60 && r.probability >= 35, p.id + " " + r.probability);
+  });
+});
+
+check("(b) preset 1 debate quotes 360만원, 4,320만원 and 120명", () => {
+  const r = engine.analyze(engine.PRESETS[0].text, 1);
+  const cfo = r.debate.filter((t) => t.who === "cfo").map((t) => t.text).join(" ");
+  const lead = r.debate.filter((t) => t.who === "lead").map((t) => t.text).join(" ");
+  assert.ok(cfo.includes("360만원"), cfo);
+  assert.ok(cfo.includes("4,320만원"), cfo);
+  assert.ok(lead.includes("120명"), lead);
+  assert.ok(r.debate.some((t) => t.text.includes("AI 문서 작성 도구")), "topic quoted");
+});
+
+check("(c) negated sentences are not signals and cost points", () => {
+  const neg = engine.analyze("담당은 미정입니다. 일정은 모릅니다. 예산은 없다니요.", 1);
+  ["담당 지정", "일정", "예산 숫자"].forEach((l) => assert.ok(!neg.found.includes(l), l));
+  assert.strictEqual(neg.negations.length, 3);
+  assert.ok(neg.debate.some((t) => /^'담당은 미정입니다'/.test(t.text)), "negation quoted");
+  const base = engine.analyze(engine.PRESETS[0].text, 1);
+  const withNeg = engine.analyze(engine.PRESETS[0].text + "\n담당은 미정입니다. 일정도 정해지지 않았습니다.", 1);
+  assert.ok(withNeg.dims.risk === base.dims.risk - 8 && withNeg.dims.execution === base.dims.execution - 8,
+    JSON.stringify([base.dims, withNeg.dims]));
+  assert.ok(withNeg.probability < base.probability);
+  assert.ok(!withNeg.found.includes("담당 지정") && !withNeg.found.includes("일정"));
+  /* comparison phrases are not negation, and no fix or chip sentence reads as negation */
+  assert.ok(!engine.isNegated("도입하지 않으면 야근이 계속됩니다."));
+  assert.ok(!engine.isNegated("안 하면 비용이 더 듭니다."));
+  assert.ok(engine.analyze("도입하지 않으면 야근이 계속됩니다. 현행 유지안과 비교했습니다.", 1).found.includes("대안 비교"));
+  const sentences = [];
+  engine.SIGNALS.forEach((s) => sentences.push(s.fixSentence, s.chip.sentence));
+  engine.PRESETS.forEach((p) => engine.analyze(p.text, 1).chips.forEach((c) => sentences.push(c.sentence)));
+  sentences.forEach((t) => assert.ok(!engine.isNegated(t), t));
+});
+
+check("(d) applying 3 chips lifts preset 1 to 70+ by 25p+", () => {
+  engine.PRESETS.forEach((p) => {
+    const r = engine.analyze(p.text, 1);
+    assert.strictEqual(r.chips.length, 3, p.id);
+    r.chips.forEach((c) => assert.ok(c.label && c.sentence, p.id));
+  });
+  const first = engine.analyze(engine.PRESETS[0].text, 1);
+  const labels = first.chips.map((c) => c.label);
+  assert.deepStrictEqual(labels, ["1년 총액 명시", "10명 파일럿 축소", "KPI 숫자 추가"]);
+  const second = engine.analyze(engine.PRESETS[0].text + "\n" + first.chips.map((c) => c.sentence).join("\n"), 2);
+  assert.ok(second.probability >= 70, String(second.probability));
+  assert.ok(second.probability - first.probability >= 25, first.probability + " -> " + second.probability);
+  assert.strictEqual(second.negations.length, 0);
+});
+
+check("(e) strong input is approved at 80+", () => {
+  const r = engine.analyze(STRONG_TEXT, 1);
+  assert.ok(r.probability >= 80, String(r.probability));
+  assert.strictEqual(r.verdict, "승인");
+});
+
+check("(f) headline, stamp and punchline exist", () => {
+  const samples = engine.PRESETS.map((p) => p.text).concat([STRONG_TEXT, "좋은 아이디어입니다. 해보면 좋겠습니다."]);
+  samples.forEach((t) => {
+    const r = engine.analyze(t, 1);
+    const meta = engine.verdictMeta(r.verdict);
+    assert.strictEqual(r.headline, meta.headline);
+    assert.strictEqual(r.stamp, meta.stamp);
+    assert.ok(r.punchline && r.punchline.text && ["cfo", "lead"].includes(r.punchline.who));
+  });
+  assert.strictEqual(engine.verdictMeta("반려").stamp, "결재판 분쇄기 직행");
+  assert.strictEqual(engine.verdictMeta("조건부 승인").stamp, "내일 아침 재보고 각");
+  assert.strictEqual(engine.verdictMeta("승인").stamp, "법인카드 봉인 해제");
+});
+
+check("(g) og:image meta present, footer has no portfolio wording", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  assert.ok(html.includes('<meta property="og:image" content="https://sungmin0225.github.io/boardroom-30s/og.png">'));
+  assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'));
+  const footer = html.slice(html.indexOf("<footer>"), html.indexOf("</footer>"));
+  assert.ok(!footer.includes("AX 포트폴리오"));
+  assert.ok(footer.includes("서버에 저장하지 않으며"));
+});
+
+check("retry button no longer pastes fix sentences, chips drive retry", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+  assert.ok(!/보완 문장을 입력칸에 넣었습니다/.test(app));
+  assert.ok(/aria-pressed/.test(app));
+  assert.ok(/예상 " \+ before \+ "% -> "/.test(app));
+});
+
 console.log("selfcheck passed: " + passed + " checks");

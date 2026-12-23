@@ -257,6 +257,15 @@ textarea:focus{outline:2px solid var(--gold);outline-offset:1px}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
 .actions .primary{width:auto;flex:1 1 220px}
 .actions .secondary{flex:1 1 160px}
+.verdict-badge.meme-stamp{font-size:16px;padding:7px 14px;letter-spacing:.02em;white-space:nowrap}
+.verdict-headline{margin:16px 0 0;font-size:17px;font-weight:800;color:var(--text)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 0}
+.chip{font:inherit;font-size:14px;font-weight:700;padding:8px 14px;border-radius:999px;cursor:pointer;
+  background:rgba(255,255,255,.02);color:var(--text);border:1px solid var(--line2)}
+.chip[aria-pressed="true"]{color:#141822;background:var(--gold);border-color:var(--gold)}
+.chip:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.chip-preview{color:var(--muted);font-size:14px;min-height:20px;margin:10px 0 0}
+.chip-preview b{color:var(--gold)}
 .share-note{color:var(--green);font-size:14px;min-height:20px;margin:10px 0 0}
 footer{max-width:1240px;margin:0 auto;padding:8px 20px 34px;color:var(--muted);font-size:13px}
 

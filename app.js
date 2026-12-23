@@ -4,7 +4,110 @@
   var $ = function (id) { return document.getElementById(id); };
   var proposal = $("proposal"), chat = $("chat"), startBtn = $("startBtn");
   var attempt = 0, lastProb = null, lastResult = null, timers = [], running = false;
+  var resultToken = 0;
+  var RULE_BADGE = "규칙 기반 심의";
+  var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var NAMES = { cfo: "까칠한 AI CFO", lead: "현실파 팀장" };
 
+  /* ---------- character avatars (inline SVG) ---------- */
+  function face(mood, ey, my) {
+    var lx = 25.5, rx = 38.5, by = ey - 6.5, s = 'stroke="#1b1d24" stroke-width="1.8" stroke-linecap="round" fill="none"';
+    var brows, eyes, mouth;
+    if (mood === "doubt") {
+      brows = '<path ' + s + ' d="M' + (lx - 3.5) + ' ' + (by + 1) + ' L' + (lx + 3.5) + ' ' + (by + 1.2) + '"/>' +
+        '<path ' + s + ' d="M' + (rx - 3.5) + ' ' + (by - 0.5) + ' Q' + rx + ' ' + (by - 4) + ' ' + (rx + 3.5) + ' ' + (by - 1) + '"/>';
+      eyes = '<ellipse cx="' + lx + '" cy="' + (ey + 0.3) + '" rx="1.9" ry="0.9" fill="#1b1d24"/>' +
+        '<circle cx="' + rx + '" cy="' + ey + '" r="1.8" fill="#1b1d24"/>';
+      mouth = '<path ' + s + ' d="M27.5 ' + (my + 1) + ' Q32 ' + (my + 0.4) + ' 36.5 ' + (my - 1.6) + '"/>';
+    } else if (mood === "rebut") {
+      brows = '<path ' + s + ' stroke-width="2.2" d="M' + (lx - 3.5) + ' ' + (by - 1.5) + ' L' + (lx + 3.5) + ' ' + (by + 1.8) + '"/>' +
+        '<path ' + s + ' stroke-width="2.2" d="M' + (rx - 3.5) + ' ' + (by + 1.8) + ' L' + (rx + 3.5) + ' ' + (by - 1.5) + '"/>';
+      eyes = '<ellipse cx="' + lx + '" cy="' + (ey + 0.4) + '" rx="2" ry="1.1" fill="#1b1d24"/>' +
+        '<ellipse cx="' + rx + '" cy="' + (ey + 0.4) + '" rx="2" ry="1.1" fill="#1b1d24"/>';
+      mouth = '<path fill="#5a1a16" stroke="#1b1d24" stroke-width="1.2" stroke-linejoin="round" d="M27.5 ' + (my + 2) +
+        ' Q32 ' + (my - 2.6) + ' 36.5 ' + (my + 2) + ' Q32 ' + (my + 0.6) + ' 27.5 ' + (my + 2) + ' Z"/>';
+    } else if (mood === "convinced") {
+      brows = '<path ' + s + ' d="M' + (lx - 3.5) + ' ' + (by - 0.5) + ' Q' + lx + ' ' + (by - 3) + ' ' + (lx + 3.5) + ' ' + (by - 0.5) + '"/>' +
+        '<path ' + s + ' d="M' + (rx - 3.5) + ' ' + (by - 0.5) + ' Q' + rx + ' ' + (by - 3) + ' ' + (rx + 3.5) + ' ' + (by - 0.5) + '"/>';
+      eyes = '<path ' + s + ' d="M' + (lx - 2.3) + ' ' + (ey + 0.9) + ' Q' + lx + ' ' + (ey - 1.9) + ' ' + (lx + 2.3) + ' ' + (ey + 0.9) + '"/>' +
+        '<path ' + s + ' d="M' + (rx - 2.3) + ' ' + (ey + 0.9) + ' Q' + rx + ' ' + (ey - 1.9) + ' ' + (rx + 2.3) + ' ' + (ey + 0.9) + '"/>';
+      mouth = '<path fill="#fff" stroke="#1b1d24" stroke-width="1.4" stroke-linejoin="round" d="M27 ' + (my - 1) +
+        ' Q32 ' + (my + 5) + ' 37 ' + (my - 1) + ' Z"/>';
+    } else {
+      brows = '<path ' + s + ' d="M' + (lx - 3.5) + ' ' + by + ' L' + (lx + 3.5) + ' ' + by + '"/>' +
+        '<path ' + s + ' d="M' + (rx - 3.5) + ' ' + by + ' L' + (rx + 3.5) + ' ' + by + '"/>';
+      eyes = '<circle cx="' + lx + '" cy="' + ey + '" r="1.7" fill="#1b1d24"/><circle cx="' + rx + '" cy="' + ey + '" r="1.7" fill="#1b1d24"/>';
+      mouth = '<path ' + s + ' d="M28.5 ' + my + ' L35.5 ' + my + '"/>';
+    }
+    return '<g class="brows">' + brows + '</g><g class="eyes">' + eyes + '</g><g class="mouth">' + mouth + "</g>";
+  }
+
+  function avatarSvg(who, mood) {
+    mood = E.MOODS.indexOf(mood) === -1 ? "neutral" : mood;
+    var skin = "#f2c9a5", parts;
+    if (who === "cfo") {
+      parts =
+        '<path d="M8 64 C10 50 21 45.5 32 45.5 C43 45.5 54 50 56 64 Z" fill="#232838"/>' +
+        '<path d="M24 46.5 L32 60 L40 46.5 Z" fill="#f1f3f8"/>' +
+        '<path d="M30.4 49 H33.6 L34.6 58 L32 61.5 L29.4 58 Z" fill="#ff7a6b"/>' +
+        '<path d="M24 46.5 L29 56 L22 52 Z M40 46.5 L35 56 L42 52 Z" fill="#171b27"/>' +
+        '<rect x="28" y="38" width="8" height="9" rx="3" fill="' + skin + '"/>' +
+        '<ellipse cx="32" cy="27.5" rx="13" ry="14" fill="' + skin + '"/>' +
+        '<path d="M19 26 C18.5 14 26 10.5 33 10.5 C41 10.5 46 15.5 45 26 C43 19 37 16.5 29 17.8 C24.5 18.6 21 21.5 19 26 Z" fill="#2a2d36"/>' +
+        face(mood, 28, 36) +
+        '<g fill="rgba(200,230,255,.16)" stroke="#11131a" stroke-width="1.6">' +
+        '<rect x="20.5" y="24.3" width="10" height="7.4" rx="2.2"/><rect x="33.5" y="24.3" width="10" height="7.4" rx="2.2"/></g>' +
+        '<path d="M30.5 27 Q32 26 33.5 27 M20.5 26.5 L19 25.8 M43.5 26.5 L45 25.8" stroke="#11131a" stroke-width="1.4" fill="none"/>';
+    } else {
+      parts =
+        '<path d="M8 64 C10 51 21 46 32 46 C43 46 54 51 56 64 Z" fill="#2a6f6a"/>' +
+        '<path d="M26 46.6 L32 52 L38 46.6" stroke="#e8f4f2" stroke-width="2.4" fill="none" stroke-linejoin="round"/>' +
+        '<rect x="28" y="39" width="8" height="8.5" rx="3" fill="' + skin + '"/>' +
+        '<ellipse cx="32" cy="28.5" rx="13" ry="13.6" fill="' + skin + '"/>' +
+        '<path d="M18.6 28 C17 18 22 12 28 12.5 C29 10 33 9.6 35 11.5 C39 10.5 45.5 14 45.4 27 C44 22 41.5 19.5 38.5 19 C36 21 31 21.5 27 19.8 C23 20.5 20 23.5 18.6 28 Z" fill="#4a3426"/>' +
+        '<path d="M29 12.5 L27.5 9 L31.5 11.4 Z M35.5 11.6 L38 8.6 L38.4 12.4 Z" fill="#4a3426"/>' +
+        face(mood, 29, 37) +
+        '<rect x="41" y="51" width="19" height="10.5" rx="1.6" fill="#b9c3d6" stroke="#5d6780" stroke-width="1"/>' +
+        '<rect x="39" y="61" width="23" height="2.6" rx="1.2" fill="#8e98ad"/>' +
+        '<circle cx="50.5" cy="56.2" r="1.6" fill="#eef1f8"/>' +
+        '<rect x="5" y="50" width="10.5" height="12" rx="2.2" fill="#fff8ee" stroke="#c49a6c" stroke-width="1"/>' +
+        '<path d="M15.5 53 Q19.5 53.5 19 56.5 Q18.6 59 15.5 59" stroke="#c49a6c" stroke-width="1.6" fill="none"/>' +
+        '<rect x="5" y="53.5" width="10.5" height="3" fill="#c46a3a"/>' +
+        '<path class="steam" d="M8.5 48 Q7 45.5 8.8 43.5 M12 48 Q10.5 45.2 12.4 42.8" stroke="#cfd6e4" stroke-width="1.2" fill="none" stroke-linecap="round"/>';
+    }
+    return '<svg class="face-svg mood-' + mood + '" viewBox="0 0 64 64" role="img" aria-label="' +
+      NAMES[who] + " " + moodLabel(mood) + ' 표정">' + parts + "</svg>";
+  }
+
+  function moodLabel(m) {
+    return { neutral: "기본", doubt: "의심", rebut: "반박", convinced: "납득" }[m] || "기본";
+  }
+
+  function avatarEl(who, mood) {
+    var av = document.createElement("span");
+    av.className = "avatar";
+    av.innerHTML = avatarSvg(who, mood);
+    return av;
+  }
+
+  var memberCards = { cfo: document.querySelector(".member.cfo"), lead: document.querySelector(".member.lead") };
+  function setMemberMood(who, mood) {
+    var av = memberCards[who] && memberCards[who].querySelector(".avatar");
+    if (!av) return;
+    av.innerHTML = avatarSvg(who, mood);
+    if (!reduceMotion) { av.classList.remove("mood-pop"); void av.offsetWidth; av.classList.add("mood-pop"); }
+  }
+  function setSpeaking(who, mood) {
+    ["cfo", "lead"].forEach(function (k) {
+      if (!memberCards[k]) return;
+      memberCards[k].classList.toggle("speaking", k === who);
+    });
+    if (who) setMemberMood(who, mood);
+  }
+  setMemberMood("cfo", "neutral");
+  setMemberMood("lead", "neutral");
+
+  /* ---------- badge and input ---------- */
   function setBadge(text, cls) {
     var b = $("engineBadge");
     b.textContent = text;
@@ -33,33 +136,46 @@
   function clearTimers() { timers.forEach(clearTimeout); timers = []; }
   function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
 
-  function bubble(who, text) {
+  /* ---------- chat ---------- */
+  function bubble(who, text, mood, impact) {
     var wrap = document.createElement("div");
-    wrap.className = "msg " + who;
-    var av = document.createElement("span");
-    av.className = "avatar";
-    av.textContent = who === "cfo" ? "CFO" : "팀장";
+    wrap.className = "msg " + who + (impact ? " impact" : "") + " mood-" + mood;
     var bub = document.createElement("div");
     bub.className = "bubble";
     var name = document.createElement("span");
     name.className = "name";
-    name.textContent = who === "cfo" ? "까칠한 AI CFO" : "현실파 팀장";
+    name.textContent = NAMES[who];
+    var tag = document.createElement("em");
+    tag.className = "mood-tag";
+    tag.textContent = moodLabel(mood);
+    name.appendChild(tag);
     bub.appendChild(name);
     bub.appendChild(document.createTextNode(text));
-    wrap.appendChild(av); wrap.appendChild(bub);
+    wrap.appendChild(avatarEl(who, mood)); wrap.appendChild(bub);
     chat.appendChild(wrap);
-    wrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    wrap.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
     return wrap;
   }
 
-  function typingBubble(who) {
+  function typingBubble(who, mood) {
     var wrap = document.createElement("div");
-    wrap.className = "msg " + who;
-    wrap.innerHTML = '<span class="avatar">' + (who === "cfo" ? "CFO" : "팀장") +
-      '</span><div class="bubble typing" aria-label="입력 중"><i></i><i></i><i></i></div>';
+    wrap.className = "msg " + who + " is-typing";
+    wrap.appendChild(avatarEl(who, mood));
+    var bub = document.createElement("div");
+    bub.className = "bubble typing";
+    bub.setAttribute("aria-label", "입력 중");
+    bub.innerHTML = "<i></i><i></i><i></i>";
+    wrap.appendChild(bub);
     chat.appendChild(wrap);
-    wrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    wrap.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
     return wrap;
+  }
+
+  function turnInfo(result, i) {
+    var turn = result.debate[i];
+    var who = turn.who === "lead" ? "lead" : "cfo";
+    var mood = E.inferMood(turn, i, result.debate.length, result.verdict);
+    return { who: who, text: turn.text, mood: mood, impact: E.isImpact(turn, mood) };
   }
 
   function playDebate(result, done) {
@@ -69,14 +185,17 @@
     var i = 0;
     function next() {
       if (!running) return;
-      if (i >= result.debate.length) { running = false; $("skipBtn").hidden = true; done(); return; }
-      var turn = result.debate[i];
-      var t = typingBubble(turn.who);
+      if (i >= result.debate.length) {
+        running = false; $("skipBtn").hidden = true; setSpeaking(null); done(); return;
+      }
+      var t = turnInfo(result, i);
+      setSpeaking(t.who, t.mood);
+      var typing = typingBubble(t.who, t.mood);
       later(function () {
-        t.remove();
-        bubble(turn.who, turn.text);
+        typing.remove();
+        bubble(t.who, t.text, t.mood, t.impact);
         i += 1;
-        later(next, 650);
+        later(next, t.impact ? 820 : 650);
       }, 950);
     }
     next();
@@ -86,40 +205,75 @@
     if (!lastResult) return;
     running = false; clearTimers();
     chat.innerHTML = "";
-    lastResult.debate.forEach(function (t) { bubble(t.who, t.text); });
+    lastResult.debate.forEach(function (_, i) {
+      var t = turnInfo(lastResult, i);
+      bubble(t.who, t.text, t.mood, false);
+    });
+    var lastTurn = turnInfo(lastResult, lastResult.debate.length - 1);
+    setMemberMood(lastTurn.who, lastTurn.mood);
+    setSpeaking(null);
     $("skipBtn").hidden = true;
     showResult(lastResult);
     resetBtn();
   });
 
+  /* ---------- result ---------- */
   function esc(t){return String(t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
   var DIM_INFO = [
     ["budget", "예산", "총비용 숫자와 회수 근거, 현행안 비교를 봅니다."],
     ["risk", "리스크", "성공 지표와 보안, 실패 대응, 사용자 근거를 봅니다."],
     ["execution", "실행력", "담당 지정과 일정, 파일럿, 투입 공수를 봅니다."]
   ];
+  var RING_C = 2 * Math.PI * 52;
+
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+  function tween(ms, onStep, onDone, token) {
+    if (reduceMotion || ms <= 0) { onStep(1); if (onDone) onDone(); return; }
+    var t0 = null;
+    function frame(ts) {
+      if (token !== resultToken) return;
+      if (t0 === null) t0 = ts;
+      var p = Math.min(1, (ts - t0) / ms);
+      onStep(easeOut(p));
+      if (p < 1) requestAnimationFrame(frame); else if (onDone) onDone();
+    }
+    requestAnimationFrame(frame);
+  }
+  function wait(ms, fn, token) {
+    if (reduceMotion) { fn(); return; }
+    setTimeout(function () { if (token === resultToken) fn(); }, ms);
+  }
+  function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 
   function showResult(result) {
     lastResult = result;
+    var token = ++resultToken;
     var panel = $("resultPanel");
     panel.hidden = false;
-    $("probValue").textContent = result.probability + "%";
-    var delta = $("deltaValue");
-    if (lastProb !== null && result.attempt > 1) {
-      var d = result.probability - lastProb;
-      delta.hidden = false;
-      delta.textContent = (d >= 0 ? "+" : "") + d + "%p (직전 심의 대비)";
-      delta.style.color = d >= 0 ? "var(--green)" : "var(--red)";
-    } else delta.hidden = true;
-    lastProb = result.probability;
+    var prob = Math.max(0, Math.min(100, Math.round(result.probability)));
+    var cls = result.verdict === "승인" ? "ok" : result.verdict === "조건부 승인" ? "cond" : "no";
+
+    var ring = $("ringFill"), probEl = $("probValue");
+    $("scoreRing").className = "ring " + cls;
+    ring.style.strokeDasharray = RING_C.toFixed(2);
+    ring.style.strokeDashoffset = RING_C.toFixed(2);
+    probEl.textContent = "0%";
+    $("scoreRing").setAttribute("aria-label", "결재 통과 확률 " + prob + "%");
+
     var vb = $("verdictBadge");
     vb.textContent = result.verdict;
-    vb.className = "verdict-badge " + (result.verdict === "승인" ? "ok" : result.verdict === "조건부 승인" ? "cond" : "no");
-    requestAnimationFrame(function () { $("gaugeFill").style.width = result.probability + "%"; });
+    vb.className = "verdict-badge " + cls + " pending";
+
+    var delta = $("deltaValue");
+    delta.hidden = true;
+    var d = null;
+    if (lastProb !== null && result.attempt > 1) d = result.probability - lastProb;
+    lastProb = result.probability;
+
     $("dims").innerHTML = DIM_INFO.map(function (info) {
       var v = result.dims[info[0]];
-      return '<div class="dim"><div class="dim-head"><span>' + info[1] + '</span><span>' + v + '점</span></div>' +
-        '<div class="dim-bar"><div class="dim-fill" style="width:' + v + '%"></div></div><p>' + info[2] + "</p></div>";
+      return '<div class="dim"><div class="dim-head"><span>' + info[1] + '</span><span class="dim-val" data-v="' + v + '">0점</span></div>' +
+        '<div class="dim-bar"><div class="dim-fill dim-' + info[0] + '" data-v="' + v + '"></div></div><p>' + info[2] + "</p></div>";
     }).join("");
     $("foundLine").textContent = result.found.length
       ? "확인된 근거: " + result.found.join(", ")
@@ -127,11 +281,44 @@
     $("fixes").innerHTML = result.fixes.map(function (f) {
       return "<li><strong>" + esc(f.label) + "</strong> - " + esc(f.fix) + "</li>";
     }).join("");
-    panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+
+    /* 1. probability count up with ring fill */
+    wait(250, function () {
+      tween(1200, function (p) {
+        probEl.textContent = Math.round(prob * p) + "%";
+        ring.style.strokeDashoffset = (RING_C * (1 - (prob / 100) * p)).toFixed(2);
+      }, function () {
+        /* 2. stamp */
+        vb.classList.remove("pending");
+        if (!reduceMotion) { retrigger(vb, "stamp"); retrigger(panel, "thud"); }
+        /* 3. delta chip */
+        if (d !== null) wait(380, function () { showDelta(delta, d); }, token);
+      }, token);
+    }, token);
+
+    /* 4. dims bars one after another from 0 */
+    var fills = $("dims").querySelectorAll(".dim-fill"), vals = $("dims").querySelectorAll(".dim-val");
+    Array.prototype.forEach.call(fills, function (fill, i) {
+      wait(500 + i * 260, function () {
+        var v = Number(fill.dataset.v);
+        tween(750, function (p) {
+          fill.style.width = (v * p) + "%";
+          vals[i].textContent = Math.round(v * p) + "점";
+        }, null, token);
+      }, token);
+    });
   }
 
+  function showDelta(el, d) {
+    el.hidden = false;
+    el.className = "delta-chip " + (d > 0 ? "up" : d < 0 ? "down" : "flat");
+    el.innerHTML = '<b>' + (d > 0 ? "+" : "") + d + '%p</b><small>직전 심의 대비</small>';
+    if (d > 0 && !reduceMotion) retrigger(el, "sparkle");
+  }
+
+  /* ---------- engine selection ---------- */
   function tryApi(text) {
-    if (location.protocol === "file:") return Promise.reject(new Error("local file"));
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 12000);
     return fetch("api/analyze", {
@@ -144,11 +331,18 @@
       if (!r.ok) throw new Error("api " + r.status);
       return r.json();
     }).then(function (data) {
-      if (!data || typeof data.probability !== "number" || !Array.isArray(data.debate)) {
+      if (!data || typeof data.probability !== "number" || !Array.isArray(data.debate) || !data.debate.length) {
         throw new Error("bad api payload");
       }
       return data;
     });
+  }
+
+  function runResult(result, isLlm) {
+    result.attempt = attempt;
+    setBadge(isLlm ? "AI 모델 심의" : RULE_BADGE, isLlm ? "badge-api" : "badge-rule");
+    lastResult = result;
+    playDebate(result, function () { showResult(result); resetBtn(); });
   }
 
   function start() {
@@ -168,18 +362,11 @@
     var masked = E.maskSensitive(raw);
     if (masked.masked.length) proposal.value = masked.text;
     updateCount();
+    var ruleRun = function () { runResult(E.analyze(masked.text, attempt), false); };
+    if (!E.canUseApi(location.hostname, location.protocol)) { ruleRun(); return; }
     tryApi(masked.text).then(function (result) {
-      result.attempt = attempt;
-      setBadge(result.engine === "llm" ? "AI 모델 연결됨" : "규칙 기반 엔진 (서버 폴백)",
-        result.engine === "llm" ? "badge-api" : "badge-rule");
-      lastResult = result;
-      playDebate(result, function () { showResult(result); resetBtn(); });
-    }).catch(function () {
-      setBadge("규칙 기반 엔진 (API 폴백)", "badge-rule");
-      var result = E.analyze(masked.text, attempt);
-      lastResult = result;
-      playDebate(result, function () { showResult(result); resetBtn(); });
-    });
+      runResult(result, result.engine === "llm");
+    }).catch(ruleRun);
   }
   function resetBtn() {
     startBtn.disabled = false;
@@ -195,7 +382,7 @@
     updateCount();
     proposal.focus();
     proposal.setSelectionRange(proposal.value.length, proposal.value.length);
-    document.querySelector(".input-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+    document.querySelector(".input-panel").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
     $("shareNote").textContent = "보완 문장을 입력칸에 넣었습니다. 다듬은 뒤 회의실 입장하기를 다시 누르세요.";
   });
 

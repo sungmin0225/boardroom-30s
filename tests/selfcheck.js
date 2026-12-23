@@ -62,4 +62,47 @@ check("no middle dot character anywhere in app files", () => {
   });
 });
 
+check("api is skipped on github.io and file:", () => {
+  assert.strictEqual(engine.canUseApi("someone.github.io", "https:"), false);
+  assert.strictEqual(engine.canUseApi("GITHUB.IO", "https:"), false);
+  assert.strictEqual(engine.canUseApi("", "file:"), false);
+  assert.strictEqual(engine.canUseApi("localhost", "http:"), true);
+  assert.strictEqual(engine.canUseApi("demo.vercel.app", "https:"), true);
+  assert.strictEqual(engine.canUseApi("notgithub.io.example.com", "https:"), true);
+});
+
+check("badge wording unified, no API fallback wording", () => {
+  const root = path.join(__dirname, "..");
+  const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.ok(!/API 폴백|서버 폴백/.test(app + html));
+  assert.ok(html.includes("규칙 기반 심의"));
+  assert.ok(app.includes("규칙 기반 심의"));
+  assert.ok(/canUseApi\(location\.hostname, location\.protocol\)/.test(app));
+});
+
+check("debate turns carry valid moods and inferMood fallback works", () => {
+  engine.PRESETS.concat([{ id: "weak", text: "좋은 아이디어입니다. 해보면 좋겠습니다." }]).forEach((p) => {
+    const r = engine.analyze(p.text, 1);
+    r.debate.forEach((t, i) => {
+      assert.ok(engine.MOODS.includes(t.mood), p.id + " turn " + i);
+      assert.strictEqual(engine.inferMood(t, i, r.debate.length, r.verdict), t.mood);
+    });
+  });
+  const noMood = [{ who: "cfo", text: "총 얼마 듭니까?" }, { who: "lead", text: "일정이 궁금해요." },
+    { who: "cfo", text: "숫자가 없으면 결재가 아니라 소원입니다." }, { who: "lead", text: "좋습니다, 인정합니다." }];
+  const moods = noMood.map((t, i) => engine.inferMood(t, i, noMood.length, "조건부 승인"));
+  moods.forEach((m) => assert.ok(engine.MOODS.includes(m)));
+  assert.strictEqual(moods[2], "rebut");
+  assert.strictEqual(moods[3], "convinced");
+  assert.ok(engine.isImpact(noMood[2], "doubt"));
+  assert.ok(engine.isImpact(noMood[0], "rebut"));
+  assert.ok(!engine.isImpact(noMood[1], "doubt"));
+});
+
+check("weak input debate has at least one rebut punchline", () => {
+  const r = engine.analyze("좋은 아이디어입니다. 해보면 좋겠습니다.", 1);
+  assert.ok(r.debate.some((t) => t.mood === "rebut"));
+});
+
 console.log("selfcheck passed: " + passed + " checks");

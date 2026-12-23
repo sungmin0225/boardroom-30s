@@ -491,8 +491,8 @@
     x.lineTo(l, t + r); x.quadraticCurveTo(l, t, l + r, t); x.closePath();
   }
 
-  /* wraps by words, then by characters for long tokens; returns next y */
-  function wrapText(x, text, left, y, maxW, lineH, maxLines) {
+  /* wraps by words, then by characters for long tokens */
+  function textRows(x, text, maxW) {
     var rows = [], row = "";
     String(text).split(/\s+/).forEach(function (w) {
       var tryRow = row ? row + " " + w : w;
@@ -505,6 +505,12 @@
       });
     });
     if (row) rows.push(row);
+    return rows;
+  }
+
+  /* draws wrapped text; returns next y */
+  function wrapText(x, text, left, y, maxW, lineH, maxLines) {
+    var rows = textRows(x, text, maxW);
     if (maxLines && rows.length > maxLines) {
       rows = rows.slice(0, maxLines);
       var last = rows[maxLines - 1];
@@ -555,8 +561,11 @@
     x.fillText(stamp, 0, 2);
     x.restore();
 
+    var topic = String(r.topic || "이 기획안").replace(/\u00B7/g, " ").replace(/\s+/g, " ").trim();
+    x.fillStyle = "#9aa6bf"; x.font = "bold 24px sans-serif";
+    wrapText(x, "안건: " + topic, 80, 512, 920, 30, 1);
     x.fillStyle = "#eef1f8"; x.font = "bold 34px sans-serif";
-    wrapText(x, r.headline || meta.headline, 80, 540, 920, 44, 2);
+    wrapText(x, r.headline || meta.headline, 80, 552, 920, 40, 2);
 
     /* faces and punchline */
     var punch = r.punchline || E.pickPunchline(r.debate) || { who: "cfo", text: "" };
@@ -581,12 +590,23 @@
     }
     var bw = 1000 - bubbleLeft;
     x.fillStyle = "#1d2435";
-    roundRect(x, bubbleLeft, 600, bw, 210, 22); x.fill();
+    roundRect(x, bubbleLeft, 600, bw, 228, 22); x.fill();
     x.strokeStyle = FACE_STYLE[punch.who === "lead" ? "lead" : "cfo"].line; x.lineWidth = 3; x.stroke();
     x.fillStyle = FACE_STYLE[punch.who === "lead" ? "lead" : "cfo"].line; x.font = "bold 24px sans-serif";
-    x.fillText(NAMES[punch.who === "lead" ? "lead" : "cfo"], bubbleLeft + 26, 642);
-    x.fillStyle = "#eef1f8"; x.font = "bold 29px sans-serif";
-    wrapText(x, punch.text, bubbleLeft + 26, 684, bw - 52, 38, 3);
+    x.fillText(NAMES[punch.who === "lead" ? "lead" : "cfo"], bubbleLeft + 26, 640);
+    /* shrink the punchline until every line fits, so the last line is never cut */
+    var punchText = String(punch.text || "").replace(/\u00B7/g, " ");
+    var sizes = [[29, 38], [26, 34], [23, 30], [20, 27], [18, 24], [16, 22], [14, 19]];
+    var chosen = sizes[sizes.length - 1], punchRows = [];
+    for (var si = 0; si < sizes.length; si++) {
+      x.font = "bold " + sizes[si][0] + "px sans-serif";
+      punchRows = textRows(x, punchText, bw - 52);
+      chosen = sizes[si];
+      if (punchRows.length * sizes[si][1] <= 158) break;
+    }
+    x.fillStyle = "#eef1f8"; x.font = "bold " + chosen[0] + "px sans-serif";
+    var punchY = 656 + chosen[0];
+    punchRows.forEach(function (row) { x.fillText(row, bubbleLeft + 26, punchY); punchY += chosen[1]; });
 
     /* three axes */
     DIM_INFO.forEach(function (info, i) {

@@ -20,7 +20,7 @@
       <p class="subtitle">Boardroom 30s, 기획안 3줄 결재 시뮬레이션</p>
     </div>
   </div>
-  <span id="engineBadge" class="badge badge-rule">규칙 기반 엔진</span>
+  <span id="engineBadge" class="badge badge-rule">규칙 기반 심의</span>
 </header>
 
 <main class="layout">
@@ -57,8 +57,8 @@
       <span id="attemptBadge" class="badge" hidden>1차 심의</span>
     </div>
     <div class="members">
-      <div class="member cfo"><span class="avatar">CFO</span><div><strong>까칠한 AI CFO</strong><small>숫자와 ROI에 집착</small></div></div>
-      <div class="member lead"><span class="avatar">팀장</span><div><strong>현실파 팀장</strong><small>일정과 인력에 집착</small></div></div>
+      <div class="member cfo"><span class="avatar"></span><div><strong>까칠한 AI CFO</strong><small>안경 너머로 숫자와 ROI 추궁</small></div><span class="speak-dot" aria-hidden="true"></span></div>
+      <div class="member lead"><span class="avatar"></span><div><strong>현실파 팀장</strong><small>커피 들고 일정과 인력 점검</small></div><span class="speak-dot" aria-hidden="true"></span></div>
     </div>
     <div id="chat" class="chat" aria-live="polite">
       <div class="empty-state" id="emptyState">
@@ -72,14 +72,21 @@
   <section class="panel result-panel" id="resultPanel" aria-label="결재 판정" hidden>
     <h2>3. 결재 판정</h2>
     <div class="verdict-row">
-      <div class="prob-wrap">
-        <span class="prob-label">결재 통과 확률</span>
-        <span class="prob" id="probValue">0%</span>
-        <span class="delta" id="deltaValue" hidden></span>
+      <div class="ring" id="scoreRing" role="img" aria-label="결재 통과 확률">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ring-track" cx="60" cy="60" r="52"/>
+          <circle class="ring-fill" id="ringFill" cx="60" cy="60" r="52"/>
+        </svg>
+        <div class="ring-center">
+          <span class="prob" id="probValue">0%</span>
+          <span class="prob-label">결재 통과 확률</span>
+        </div>
       </div>
-      <span class="verdict-badge" id="verdictBadge">조건부 승인</span>
+      <div class="verdict-side">
+        <span class="verdict-badge" id="verdictBadge">조건부 승인</span>
+        <span class="delta-chip" id="deltaValue" hidden></span>
+      </div>
     </div>
-    <div class="gauge" aria-hidden="true"><div id="gaugeFill"></div></div>
     <div class="dims" id="dims"></div>
     <p class="found-line" id="foundLine"></p>
     <h3>수정하면 확률이 오르는 보완점 3가지</h3>

@@ -184,9 +184,12 @@ check("(f) headline, stamp and punchline exist", () => {
   const samples = engine.PRESETS.map((p) => p.text).concat([STRONG_TEXT, "좋은 아이디어입니다. 해보면 좋겠습니다."]);
   samples.forEach((t) => {
     const r = engine.analyze(t, 1);
-    const meta = engine.verdictMeta(r.verdict);
-    assert.strictEqual(r.headline, meta.headline);
-    assert.strictEqual(r.stamp, meta.stamp);
+    assert.ok(r.headline && r.stamp, t);
+    if (["tool", "project", "automation", "other"].includes(r.type)) {
+      const meta = engine.verdictMeta(r.verdict);
+      assert.strictEqual(r.headline, meta.headline);
+      assert.strictEqual(r.stamp, meta.stamp);
+    }
     assert.ok(r.punchline && r.punchline.text && ["cfo", "lead"].includes(r.punchline.who));
   });
   assert.strictEqual(engine.verdictMeta("반려").stamp, "결재판 분쇄기 직행");
@@ -238,12 +241,70 @@ check("(i) topic classification and role tagging across types", () => {
   assert.deepStrictEqual(engine.PRESETS.map((p) => engine.classifyTopic(p.text)),
     ["tool", "project", "automation"]);
   assert.strictEqual(engine.classifyTopic("연봉 인상을 요청합니다"), "compensation");
-  assert.strictEqual(engine.classifyTopic("좋은 아이디어입니다"), "other");
+  assert.strictEqual(engine.classifyTopic("좋은 아이디어입니다"), "vague");
   const roles = engine.extractRoles(["현재 연봉 6천만원에서 희망 연봉 7,500만원으로 인상액 1,500만원을 요청합니다."]);
   assert.strictEqual(roles.currentSalary, 6000);
   assert.strictEqual(roles.desiredSalary, 7500);
   assert.strictEqual(roles.raiseAmount, 1500);
   engine.PRESETS.forEach((p) => assert.strictEqual(engine.analyze(p.text, 1).verdict, "반려", p.id));
+});
+
+check("(j) morale input stays on morale and money, no project templates", () => {
+  const text = "회사가 노잼임\n돈 더줘요";
+  const r = engine.analyze(text, 1);
+  assert.strictEqual(r.type, "morale");
+  const all = r.debate.map((t) => t.text).join(" ");
+  assert.ok(all.includes("회사가 노잼임"), all);
+  assert.ok(all.includes("얼마를, 왜"), all);
+  assert.ok(all.includes("반복 업무") && all.includes("성장 정체"), all);
+  assert.ok(all.includes("돈만 올리면"), all);
+  ["총 얼마 듭니까", "일정도 없이", "야근으로 메우", "ROI가 감으로", "실패하면 누가 수습", "전사 적용", "보안이든"].forEach((w) =>
+    assert.ok(!all.includes(w), "off-topic template leaked: " + w));
+  assert.strictEqual(r.verdict, "반려");
+  assert.deepStrictEqual(r.chips.map((c) => c.label), ["희망 금액 명시", "성과 근거 명시", "노잼인 이유 구체화"]);
+  const second = engine.analyze(text + "\n" + r.chips.map((c) => c.sentence).join("\n"), 2);
+  assert.strictEqual(second.type, "morale");
+  assert.ok(second.probability >= 65, String(second.probability));
+  assert.ok(second.probability - r.probability >= 25, r.probability + " -> " + second.probability);
+});
+
+check("(k) broad topic coverage from simulated cases, no generic leak", () => {
+  const cases = [
+    ["morale", "이번 기안 안 받아주시면 퇴사하겠습니다. 저 없으면 팀이 돌아가는지 봅시다."],
+    ["morale", "회의 문화가 수직적이고 재미가 없습니다. 분위기 쇄신이 필요합니다."],
+    ["hiring", "업무가 과중되어 경력직 개발자 2명 채용 승인해 주세요."],
+    ["marketing", "브랜드 인지도를 위해 TV 광고 3억원을 집행하겠습니다."],
+    ["office", "사무실을 강남으로 이전하겠습니다. 계약금 2억원 승인 부탁합니다."],
+    ["welfare", "직원 사기 충전을 위해 매일 조식과 카페테리아를 운영하고 싶습니다."],
+    ["remote", "주 5일 전면 재택근무 제도를 도입해 주십시오."],
+    ["equipment", "팀원 전원에게 맥북 프로와 4K 모니터를 지급해 주세요."],
+    ["education", "실리콘밸리 컨퍼런스에 다녀오겠습니다. 항공권과 숙박비 800만원입니다."],
+    ["outsourcing", "홈페이지 리뉴얼을 외주 업체에 맡기려 합니다. 견적은 4천만원입니다."],
+    ["pricing", "월 1만원 구독 가격을 2만원으로 인상하겠습니다."],
+    ["newbiz", "펫푸드 구독 신규 사업에 진출하려 합니다. TF부터 꾸려주세요."],
+    ["vague", "잘되면 좋고 아니면 말고"],
+    ["vague", "100000000"],
+    ["compensation", "물가도 오르고 성과도 좋았는데 연봉만 동결입니다. 연봉 재협상을 요청합니다."]
+  ];
+  const forbidden = ["일정도 없이", "야근으로 메우", "ROI가 감으로", "실패하면 누가 수습", "전사 적용은 무리", "보안이든 오류든"];
+  cases.forEach(([type, text]) => {
+    const r = engine.analyze(text, 1);
+    assert.strictEqual(r.type, type, text + " -> " + r.type);
+    const all = r.debate.map((t) => t.text).join(" ");
+    forbidden.forEach((w) => assert.ok(!all.includes(w), type + " leaked " + w));
+    assert.strictEqual(r.chips.length, 3, type);
+    assert.strictEqual(r.fixes.length, 3, type);
+    const second = engine.analyze(text + "\n" + r.chips.map((c) => c.sentence).join("\n"), 2);
+    assert.ok(second.probability > r.probability + 15,
+      type + " chips " + r.probability + " -> " + second.probability);
+    r.chips.forEach((c) => assert.ok(!engine.isNegated(c.sentence), type + " " + c.sentence));
+  });
+  /* presets and compensation keep their types after chips */
+  engine.PRESETS.forEach((p) => {
+    const r = engine.analyze(p.text, 1);
+    const second = engine.analyze(p.text + "\n" + r.chips.map((c) => c.sentence).join("\n"), 2);
+    assert.strictEqual(second.type, r.type, p.id);
+  });
 });
 
 console.log("selfcheck passed: " + passed + " checks");
